@@ -215,8 +215,10 @@ class InsightsPresenter
             }
         }
 
+        $merged = $prs->filter(fn ($pr) => $pr->merged_at?->gte($window))->countBy('author_login');
+
         return collect($people)
-            ->map(function (array $byDay, string $login) {
+            ->map(function (array $byDay, string $login) use ($merged) {
                 $series = array_values($byDay);
                 $totals = [];
                 foreach (['coding', 'fixing', 'review', 'replies'] as $kind) {
@@ -228,6 +230,7 @@ class InsightsPresenter
                     'name' => $this->displayName($login),
                     'days' => $series,
                     'totals' => $totals,
+                    'mergedPrs' => (int) ($merged[$login] ?? 0),
                     'activeDays' => count(array_filter($series, fn ($d) => $d['coding'] + $d['fixing'] + $d['review'] + $d['replies'] > 0)),
                 ];
             })
