@@ -60,6 +60,7 @@ class InsightsPresenter
                 'ai' => $this->bucket($recent->filter(fn ($pr) => $this->isAi($pr->ai_origin)), $merged->filter(fn ($pr) => $this->isAi($pr->ai_origin))),
                 'none' => $this->bucket($recent->where('ai_origin', AiClassifier::NONE), $merged->where('ai_origin', AiClassifier::NONE)),
             ],
+            'activity' => $this->pin($this->activity($window)),
             'authors' => $this->pin($this->authors($recent, $merged)),
             'reviewers' => $this->pin($this->reviewers($humanReviews)),
             'matrix' => $this->matrix($humanReviews),
@@ -163,6 +164,74 @@ class InsightsPresenter
                 return $p;
             })
             ->sortByDesc('lastActivityAt')
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Tägliche Aktivität je Person: Commits vor bzw. nach der ersten fremden Review
+     * (Coding/Fixen), Reviews und Antworten (Thread-Antworten, Kommentare im eigenen PR).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function activity(Carbon $window): array
+    {
+        $tz = 'Europe/Berlin';
+        $start = $window->copy()->setTimezone($tz)->startOfDay();
+        $days = [];
+        for ($d = $start->copy(); $d->lte(now($tz)); $d->addDay()) {
+            $days[$d->toDateString()] = ['date' => $d->toDateString(), 'weekend' => $d->isWeekend(), 'coding' => 0, 'fixing' => 0, 'review' => 0, 'replies' => 0];
+        }
+
+        $people = [];
+        $add = function (string $login, Carbon $at, string $kind) use (&$people, $days, $tz) {
+            $key = $at->copy()->setTimezone($tz)->toDateString();
+            if (! isset($days[$key])) {
+                return;
+            }
+            $people[$login] ??= $days;
+            $people[$login][$key][$kind]++;
+        };
+
+        $prs = PrInsightPullRequest::query()
+            ->where('author_is_bot', false)
+            ->where('gh_updated_at', '>=', $window)
+            ->with('reviews')
+            ->get();
+
+        foreach ($prs as $pr) {
+            $firstForeign = $pr->reviews->where('is_own', false)->where('is_reply', false)->where('author_is_bot', false)->min('submitted_at');
+
+            foreach ($pr->commit_times ?? [] as $time) {
+                $at = Carbon::parse($time);
+                $add($pr->author_login, $at, $firstForeign !== null && $at->gt($firstForeign) ? 'fixing' : 'coding');
+            }
+
+            foreach ($pr->reviews as $review) {
+                if ($review->author_is_bot || $review->submitted_at === null) {
+                    continue;
+                }
+                $add($review->author_login, $review->submitted_at, $review->is_own || $review->is_reply ? 'replies' : 'review');
+            }
+        }
+
+        return collect($people)
+            ->map(function (array $byDay, string $login) {
+                $series = array_values($byDay);
+                $totals = [];
+                foreach (['coding', 'fixing', 'review', 'replies'] as $kind) {
+                    $totals[$kind] = array_sum(array_column($series, $kind));
+                }
+
+                return [
+                    'login' => $login,
+                    'name' => $this->displayName($login),
+                    'days' => $series,
+                    'totals' => $totals,
+                    'activeDays' => count(array_filter($series, fn ($d) => $d['coding'] + $d['fixing'] + $d['review'] + $d['replies'] > 0)),
+                ];
+            })
+            ->sortByDesc(fn ($p) => array_sum($p['totals']))
             ->values()
             ->all();
     }
