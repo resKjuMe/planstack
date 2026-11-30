@@ -38,7 +38,7 @@ const DETAIL_BG = {
     replies: LANES.review.sub,
 };
 
-const EMPTY_WEEKDAY = 'bg-gray-100 dark:bg-gray-700/60';
+const EMPTY_WEEKDAY = 'bg-gray-200 dark:bg-gray-600';
 
 const laneValue = (day, lane) => LANES[lane].kinds.reduce((s, k) => s + day[k], 0);
 
@@ -217,11 +217,12 @@ export default function ActivityTable({ people, strings, card }) {
     }, [rows, sort]);
 
     const days = rows[0]?.days ?? [];
-    const head = (key, label, align = 'text-right') => (
+    const head = (key, label, align = 'text-right', title = undefined) => (
         <button
             type="button"
+            title={title}
             onClick={() => setSort((s) => ({ key, dir: s.key === key ? -s.dir : key === 'name' ? 1 : -1 }))}
-            className={'w-full font-medium hover:text-gray-700 dark:hover:text-gray-200 ' + align + (sort.key === key ? ' text-gray-700 dark:text-gray-200' : '')}
+            className={'w-full whitespace-nowrap font-medium hover:text-gray-700 dark:hover:text-gray-200 ' + align + (sort.key === key ? ' text-gray-700 dark:text-gray-200' : '')}
         >
             {label}
             {sort.key === key ? (sort.dir < 0 ? ' ↓' : ' ↑') : ''}
@@ -263,8 +264,8 @@ export default function ActivityTable({ people, strings, card }) {
                             </div>
                         ))}
                     </div>
-                    {head('commits', strings.activity_col_commits)}
-                    {head('review', strings.activity_col_review)}
+                    {head('commits', strings.activity_lane.commits, 'text-right', strings.activity_col_commits)}
+                    {head('review', strings.activity_lane.review, 'text-right', strings.activity_col_review)}
                     {head('fixShare', strings.activity_col_fix)}
                     {head('mergedPrs', strings.activity_col_merged)}
                     {head('activeDays', strings.activity_col_active)}
