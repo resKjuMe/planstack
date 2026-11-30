@@ -80,7 +80,7 @@ function Legend({ strings }) {
 
 function LiveCard({ person, strings }) {
     return (
-        <div className={`${CARD} p-4`}>
+        <div className={`${CARD} p-4` + (person.pinned ? ' ring-2 ring-indigo-300 dark:ring-indigo-600' : '')}>
             <div className="flex items-baseline justify-between gap-2">
                 <div className="font-semibold text-gray-900 dark:text-gray-100">{person.name}</div>
                 {person.focus && (
@@ -235,9 +235,9 @@ function Table({ head, children }) {
     );
 }
 
-function Row({ cells }) {
+function Row({ cells, pinned }) {
     return (
-        <tr className="border-b border-gray-50 last:border-0 dark:border-gray-700/60">
+        <tr className={'border-b border-gray-50 last:border-0 dark:border-gray-700/60' + (pinned ? ' bg-indigo-50/60 dark:bg-indigo-900/20' : '')}>
             {cells.map((c, i) => (
                 <td key={i} className={TD + (i > 0 ? ' text-right' : ' font-medium text-gray-900 dark:text-gray-100')}>
                     {c}
@@ -395,6 +395,7 @@ export default function PullRequestInsights({ insights, strings }) {
                             {insights.authors.map((a) => (
                                 <Row
                                     key={a.login}
+                                    pinned={a.pinned}
                                     cells={[
                                         a.name,
                                         a.prs,
@@ -418,6 +419,7 @@ export default function PullRequestInsights({ insights, strings }) {
                             {insights.reviewers.map((r) => (
                                 <Row
                                     key={r.login}
+                                    pinned={r.pinned}
                                     cells={[
                                         r.name,
                                         `${r.reviews} (${r.prs} PRs)`,

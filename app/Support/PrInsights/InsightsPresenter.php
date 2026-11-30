@@ -54,14 +54,14 @@ class InsightsPresenter
         return [
             'syncedAt' => PrInsightPullRequest::query()->max('synced_at'),
             'windowDays' => self::WINDOW_DAYS,
-            'live' => $this->live($prs),
+            'live' => $this->pin($this->withPinnedPeople($this->live($prs))),
             'weekly' => $this->weekly($prs, $since),
             'compare' => [
                 'ai' => $this->bucket($recent->filter(fn ($pr) => $this->isAi($pr->ai_origin)), $merged->filter(fn ($pr) => $this->isAi($pr->ai_origin))),
                 'none' => $this->bucket($recent->where('ai_origin', AiClassifier::NONE), $merged->where('ai_origin', AiClassifier::NONE)),
             ],
-            'authors' => $this->authors($recent, $merged),
-            'reviewers' => $this->reviewers($humanReviews),
+            'authors' => $this->pin($this->authors($recent, $merged)),
+            'reviewers' => $this->pin($this->reviewers($humanReviews)),
             'matrix' => $this->matrix($humanReviews),
             'rubberStamps' => $this->rubberStamps($humanReviews),
             'aiOnly' => $this->aiOnly($merged),
@@ -299,7 +299,7 @@ class InsightsPresenter
         arsort($authorTotals);
         uksort($cells, fn ($a, $b) => array_sum($cells[$b]) <=> array_sum($cells[$a]));
 
-        return ['reviewers' => array_keys($cells), 'authors' => array_keys($authorTotals), 'cells' => $cells];
+        return ['reviewers' => $this->pinNames(array_keys($cells)), 'authors' => $this->pinNames(array_keys($authorTotals)), 'cells' => $cells];
     }
 
     /**
@@ -381,6 +381,62 @@ class InsightsPresenter
             'ai' => $pr->ai_origin,
             'signals' => $pr->ai_signals ?? [],
         ];
+    }
+
+    /**
+     * Angepinnte Personen auch ohne Aktivität als (leere) Karte zeigen.
+     *
+     * @param  array<int, array<string, mixed>>  $people
+     * @return array<int, array<string, mixed>>
+     */
+    private function withPinnedPeople(array $people): array
+    {
+        $present = array_map(fn ($p) => mb_strtolower($p['name']), $people);
+
+        foreach ((array) config('planstack.pr_insights.pinned', []) as $name) {
+            if (! in_array(mb_strtolower($name), $present, true)) {
+                $people[] = [
+                    'login' => $name, 'name' => $name, 'openPrs' => [], 'pendingReviews' => [],
+                    'coding' => 0, 'fixing' => 0, 'reviews' => 0, 'aiReviews' => 0,
+                    'lastActivityAt' => null, 'focus' => null,
+                ];
+            }
+        }
+
+        return $people;
+    }
+
+    /**
+     * Angepinnte Personen (PR_INSIGHTS_PINNED) in ihrer Reihenfolge nach vorn.
+     *
+     * @param  array<int, array<string, mixed>>  $rows
+     * @return array<int, array<string, mixed>>
+     */
+    private function pin(array $rows): array
+    {
+        $rows = array_map(fn ($row) => $row + ['pinned' => $this->pinRank($row['name']) !== PHP_INT_MAX], $rows);
+        usort($rows, fn ($a, $b) => $this->pinRank($a['name']) <=> $this->pinRank($b['name']));
+
+        return $rows;
+    }
+
+    /**
+     * @param  array<int, string>  $names
+     * @return array<int, string>
+     */
+    private function pinNames(array $names): array
+    {
+        usort($names, fn ($a, $b) => $this->pinRank($a) <=> $this->pinRank($b));
+
+        return $names;
+    }
+
+    private function pinRank(string $name): int
+    {
+        $pinned = array_map('mb_strtolower', (array) config('planstack.pr_insights.pinned', []));
+        $rank = array_search(mb_strtolower($name), $pinned, true);
+
+        return $rank === false ? PHP_INT_MAX : $rank;
     }
 
     private function changeRequests(PrInsightPullRequest $pr): int
