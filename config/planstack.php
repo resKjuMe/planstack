@@ -55,6 +55,30 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | PR-Insights (/pull-requests/insights)
+    |--------------------------------------------------------------------------
+    |
+    | Persönliche Auswertungen über Kollegen (KI-Nutzung, Reviews, Tests) —
+    | deshalb nur für die hier gelisteten E-Mail-Adressen sichtbar (Komma-Liste).
+    | Leer = für niemanden. Die Repos werden alle zehn Minuten abgeglichen.
+    |
+    */
+
+    'pr_insights' => [
+        'emails' => array_values(array_filter(array_map('trim', explode(',', (string) env('PR_INSIGHTS_EMAILS', ''))))),
+        'repos' => array_values(array_filter(array_map('trim', explode(',', (string) env('PR_INSIGHTS_REPOS', 'clockodo-intern/main'))))),
+        'backfill_days' => (int) env('PR_INSIGHTS_BACKFILL_DAYS', 60),
+        // Zusätzliche Review-Fingerabdrücke (Regex => Name), die als „KI sicher" zählen.
+        'review_fingerprints' => [
+            '/\*\*Konfidenz:\*\*/u' => 'ps-review',
+            '/Generated with \[?Claude Code/iu' => 'claude-code',
+            '/\(🤖\)/u' => 'robot-tag',
+            '/coderabbit-ai-generated/iu' => 'coderabbit',
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Pflicht-Approvals (Pull Requests aus ps-review)
     |--------------------------------------------------------------------------
     |

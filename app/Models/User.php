@@ -46,6 +46,14 @@ class User extends Authenticatable
     /** Der Jira-Token gehört nicht ins Audit-Log. */
     protected $auditExclude = ['jira_api_token'];
 
+    /** PR-Insights enthalten Auswertungen über Kollegen — nur für freigeschaltete E-Mails. */
+    public function canSeePrInsights(): bool
+    {
+        $emails = array_map('strtolower', (array) config('planstack.pr_insights.emails', []));
+
+        return in_array(strtolower((string) $this->email), $emails, true);
+    }
+
     public function hasJiraCredentials(): bool
     {
         return filled($this->jira_base_url) && filled($this->jira_email) && filled($this->jira_api_token);

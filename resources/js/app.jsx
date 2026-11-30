@@ -9,6 +9,7 @@ import ProjectWorkspace from './shell/pages/ProjectWorkspace.jsx';
 import ProjectsIndex from './shell/pages/ProjectsIndex.jsx';
 import PullRequestsIndex from './shell/pages/PullRequestsIndex.jsx';
 import PullRequestShow from './shell/pages/PullRequestShow.jsx';
+import PullRequestInsights from './shell/pages/PullRequestInsights.jsx';
 import ProjectCreate from './shell/pages/ProjectCreate.jsx';
 import ProjectEdit from './shell/pages/ProjectEdit.jsx';
 import ProjectAccess from './shell/pages/ProjectAccess.jsx';
@@ -52,6 +53,7 @@ const pages = {
     ProjectsIndex,
     PullRequestsIndex,
     PullRequestShow,
+    PullRequestInsights,
     ProjectCreate,
     ProjectEdit,
     ProjectAccess,

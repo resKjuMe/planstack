@@ -38,3 +38,9 @@ Schedule::command('planstack:sync-pull-requests')
     ->everyFiveMinutes()
     ->withoutOverlapping()
     ->onOneServer();
+
+// PR-Insights: alle PRs und Reviews der konfigurierten Repos samt KI-Einstufung.
+Schedule::command('planstack:sync-pr-insights')
+    ->everyTenMinutes()
+    ->withoutOverlapping()
+    ->onOneServer();
