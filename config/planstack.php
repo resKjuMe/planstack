@@ -68,6 +68,8 @@ return [
         'emails' => array_values(array_filter(array_map('trim', explode(',', (string) env('PR_INSIGHTS_EMAILS', ''))))),
         'repos' => array_values(array_filter(array_map('trim', explode(',', (string) env('PR_INSIGHTS_REPOS', 'clockodo-intern/main'))))),
         'backfill_days' => (int) env('PR_INSIGHTS_BACKFILL_DAYS', 60),
+        // Personen, die in allen Listen zuerst stehen (Anzeigenamen, Komma-Liste).
+        'pinned' => array_values(array_filter(array_map('trim', explode(',', (string) env('PR_INSIGHTS_PINNED', ''))))),
         // Zusätzliche Review-Fingerabdrücke (Regex => Name), die als „KI sicher" zählen.
         'review_fingerprints' => [
             '/\*\*Konfidenz:\*\*/u' => 'ps-review',
