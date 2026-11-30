@@ -81,6 +81,12 @@ final class ShellData
                     'icon' => 'stats',
                     'orgOnly' => true,
                 ],
+                ...($user?->canSeePrInsights() ? [[
+                    'label' => __('pr_insights.title'),
+                    'href' => route('pull-requests.insights'),
+                    'icon' => 'stats',
+                    'orgOnly' => true,
+                ]] : []),
                 [
                     'label' => __('nav.tampermonkey_script'),
                     'href' => url('/planstack-ci/setup'),
