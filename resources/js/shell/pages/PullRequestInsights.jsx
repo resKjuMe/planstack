@@ -148,6 +148,93 @@ function LiveCard({ person, strings }) {
     );
 }
 
+// Aktivitätsfarben (validiert: light gegen Weiß, dark gegen gray-800).
+const ACTIVITY_KINDS = ['coding', 'fixing', 'review', 'replies'];
+const ACTIVITY_BG = {
+    coding: 'bg-indigo-500 dark:bg-indigo-400',
+    fixing: 'bg-teal-500 dark:bg-teal-600',
+    review: 'bg-amber-500 dark:bg-amber-600',
+    replies: 'bg-pink-500 dark:bg-pink-500',
+};
+
+function ActivityLegend({ strings }) {
+    return (
+        <div className="mb-2 flex flex-wrap gap-3 text-xs text-gray-500 dark:text-gray-400">
+            {ACTIVITY_KINDS.map((k) => (
+                <span key={k} className="inline-flex items-center gap-1">
+                    <span className={'h-2.5 w-2.5 rounded-sm ' + ACTIVITY_BG[k]} />
+                    {strings.activity_kinds[k]}
+                </span>
+            ))}
+        </div>
+    );
+}
+
+function ActivityStrip({ days, max, strings }) {
+    return (
+        <div className="flex h-10 flex-1 items-end gap-[2px]">
+            {days.map((d) => {
+                const total = ACTIVITY_KINDS.reduce((sum, k) => sum + d[k], 0);
+                const tip = `${d.date}: ` + ACTIVITY_KINDS.map((k) => `${strings.activity_kinds[k]} ${d[k]}`).join(' · ');
+                return (
+                    <div
+                        key={d.date}
+                        title={tip}
+                        className={'flex h-full min-w-[4px] flex-1 items-end rounded-sm ' + (d.weekend ? 'bg-gray-50 dark:bg-gray-700/40' : '')}
+                    >
+                        {total > 0 && (
+                            <div className="flex w-full flex-col-reverse gap-[2px]" style={{ height: `${Math.sqrt(total / max) * 100}%` }}>
+                                {ACTIVITY_KINDS.map((k) =>
+                                    d[k] ? (
+                                        <div
+                                            key={k}
+                                            className={'w-full min-h-[2px] first:rounded-b-sm last:rounded-t-sm ' + ACTIVITY_BG[k]}
+                                            style={{ flexGrow: d[k], flexBasis: 0 }}
+                                        />
+                                    ) : null,
+                                )}
+                            </div>
+                        )}
+                    </div>
+                );
+            })}
+        </div>
+    );
+}
+
+function Activity({ people, strings }) {
+    const max = Math.max(1, ...people.flatMap((p) => p.days.map((d) => ACTIVITY_KINDS.reduce((s, k) => s + d[k], 0))));
+    const first = people[0]?.days[0]?.date;
+    const last = people[0]?.days[people[0].days.length - 1]?.date;
+
+    return (
+        <div className={`${CARD} p-4`}>
+            <ActivityLegend strings={strings} />
+            <div className="space-y-1">
+                {people.map((p) => (
+                    <div key={p.login} className={'flex items-center gap-3 rounded px-1 py-0.5' + (p.pinned ? ' bg-indigo-50/60 dark:bg-indigo-900/20' : '')}>
+                        <div className="w-36 shrink-0 truncate text-sm font-medium text-gray-900 dark:text-gray-100" title={p.name}>
+                            {p.name}
+                        </div>
+                        <ActivityStrip days={p.days} max={max} strings={strings} />
+                        <div className="hidden w-56 shrink-0 text-right text-xs tabular-nums text-gray-500 dark:text-gray-400 md:block">
+                            {ACTIVITY_KINDS.map((k) => `${strings.activity_kinds[k]} ${p.totals[k]}`).join(' · ')}
+                            <div>{interpolate(strings.active_days, { n: p.activeDays })}</div>
+                        </div>
+                    </div>
+                ))}
+            </div>
+            {first && (
+                <div className="mt-1 flex justify-between ps-[9.75rem] text-[11px] text-gray-400 md:pe-[15rem] dark:text-gray-500">
+                    <span>{first}</span>
+                    <span>{last}</span>
+                </div>
+            )}
+            {people.length === 0 && <p className="text-sm text-gray-400">{strings.empty}</p>}
+        </div>
+    );
+}
+
 function WeeklyChart({ weekly, strings }) {
     const max = Math.max(1, ...weekly.map((w) => w.total));
 
@@ -377,6 +464,10 @@ export default function PullRequestInsights({ insights, strings }) {
                             ))}
                         </div>
                         {insights.live.length === 0 && <p className="text-sm text-gray-400">{strings.empty}</p>}
+                    </Section>
+
+                    <Section title={interpolate(strings.activity_title, days)} sub={strings.activity_sub}>
+                        <Activity people={insights.activity} strings={strings} />
                     </Section>
 
                     <div className="grid gap-6 lg:grid-cols-2">
