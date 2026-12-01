@@ -6,6 +6,22 @@
 return [
     'releases' => [
         [
+            'version' => '2.14.0',
+            'date' => '2026-12-01',
+            'tldr' => [
+                'de' => ['Befunde posten: geführter Dialog mit eigenem Kommentar und favorisierter Lösung je Befund'],
+                'en' => ['Post findings: guided dialog with your own comment and preferred solution per finding'],
+            ],
+            'changes' => [
+                'de' => [
+                    'Neu: „Posten“ neben „Alle Befunde fixen“ führt wie der Fix-Dialog durch alle Befunde. Je Befund schreibst du einen Kommentar, wählst einen Vorschlag als favorisierte Lösung oder lässt den Befund aus. Am Ende geht alles als Review mit Bitte um Korrektur auf GitHub, Befunde mit Datei und Zeile direkt als Kommentar am Code.',
+                ],
+                'en' => [
+                    'New: "Post" next to "Fix all findings" walks through all findings like the fix dialog. For each finding you write a comment, pick a suggestion as the preferred solution or leave the finding out. At the end everything is posted on GitHub as a review requesting changes, findings with file and line directly as comments on the code.',
+                ],
+            ],
+        ],
+        [
             'version' => '2.13.2',
             'date' => '2026-11-20',
             'tldr' => [

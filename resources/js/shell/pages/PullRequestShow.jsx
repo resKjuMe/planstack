@@ -14,7 +14,7 @@ const EARLIER_PAGE = 5;
 const chip = 'inline-flex items-center gap-1.5 rounded-md px-2.5 py-0.5 text-sm font-semibold whitespace-nowrap';
 const smallButton = 'inline-flex items-center rounded-md px-3 py-1.5 text-xs font-semibold';
 
-export default function PullRequestShow({ pullRequest: pr, reviews, commitHistory, backUrl, psReviewSkill, strings }) {
+export default function PullRequestShow({ pullRequest: pr, reviews, commitHistory, backUrl, postedReviewUrl, psReviewSkill, strings }) {
     usePullRequestLiveReload(['pullRequest', 'reviews', 'commitHistory'], pr.id);
     const currentIndex = reviews.findIndex((r) => r.status === 'finished');
     const current = currentIndex >= 0 ? reviews[currentIndex] : null;
@@ -69,7 +69,7 @@ export default function PullRequestShow({ pullRequest: pr, reviews, commitHistor
 
                     <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
                         {tab === 'findings' && (current
-                            ? <FindingsTab review={current} pr={pr} strings={strings} />
+                            ? <FindingsTab review={current} pr={pr} postedReviewUrl={postedReviewUrl} strings={strings} />
                             : <p className="text-sm text-gray-500 dark:text-gray-400">{strings.no_reviews}</p>)}
                         {tab === 'analysis' && (current
                             ? <AnalysisTab review={current} strings={strings} />
@@ -427,11 +427,12 @@ const FILTERS = [
     { key: 'PO', label: 'filter_po', test: (f) => f.requiresPoDecision },
 ];
 
-function FindingsTab({ review, pr, strings }) {
+function FindingsTab({ review, pr, postedReviewUrl, strings }) {
     const findings = review.findings;
     const [filter, setFilter] = useState('all');
     const [open, setOpen] = useState(() => new Set());
     const [fixing, setFixing] = useState(false);
+    const [posting, setPosting] = useState(false);
     const visible = findings.filter(FILTERS.find((f) => f.key === filter).test);
     const allOpen = visible.length > 0 && visible.every((f) => open.has(f.id));
     const done = findings.filter((f) => f.fixOutcome).length;
@@ -479,6 +480,11 @@ function FindingsTab({ review, pr, strings }) {
                     <button type="button" onClick={toggleAll} className="min-h-9 rounded-md border border-gray-300 bg-white px-3.5 text-sm font-semibold text-gray-800 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700">
                         {allOpen ? strings.collapse_all : strings.expand_all}
                     </button>
+                    {review.postUrl && (
+                        <button type="button" onClick={() => setPosting(true)} title={strings.post_hint} className="min-h-9 rounded-md border border-gray-300 bg-white px-3.5 text-sm font-semibold text-gray-800 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700">
+                            {strings.post}
+                        </button>
+                    )}
                     {review.fixUrl && (
                         <button type="button" onClick={() => setFixing(true)} title={strings.fix_hint} className="min-h-9 rounded-md bg-indigo-600 px-3.5 text-sm font-semibold text-white hover:bg-indigo-500">
                             {strings.fix}
@@ -486,7 +492,14 @@ function FindingsTab({ review, pr, strings }) {
                     )}
                 </div>
             </div>
+            {postedReviewUrl && (
+                <p role="status" className="rounded-md bg-green-50 px-3.5 py-2.5 text-sm text-green-800 dark:bg-green-900/30 dark:text-green-300">
+                    {strings.post_done}{' '}
+                    <a href={postedReviewUrl} target="_blank" rel="noopener noreferrer" className="font-semibold underline">{strings.post_open}</a>
+                </p>
+            )}
             {fixing && <FixDialog review={review} pr={pr} strings={strings} onClose={() => setFixing(false)} />}
+            {posting && <PostDialog review={review} strings={strings} onClose={() => setPosting(false)} />}
             {visible.map((finding) => (
                 <FindingRow key={finding.id} finding={finding} pr={pr} strings={strings} open={open.has(finding.id)} onToggle={() => toggle(finding.id)} />
             ))}
@@ -999,18 +1012,9 @@ function Check() {
 
 const OPTION_BOX = 'group relative cursor-pointer rounded-[10px] border-2 border-transparent bg-gray-100 dark:bg-gray-900/60 has-[:checked]:border-indigo-600 has-[:checked]:bg-indigo-50 dark:has-[:checked]:border-indigo-400 dark:has-[:checked]:bg-indigo-950/40 has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-indigo-600';
 
-function FixStep({ finding, data, error, label, strings, onData, skipNeedsReason = false }) {
+// Linke Spalte der Befund-Dialoge: Stufe, Titel, Pfad und Befundtext.
+function FindingInfo({ finding, label, strings }) {
     const po = finding.requiresPoDecision;
-    const options = finding.suggestions ?? [];
-    const { choice, extra } = readChoice(finding, data);
-    const skip = choice === 'SKIP';
-    const option = options.some((o) => optionKey(o) === choice);
-    const required = noteRequired(finding, choice, skipNeedsReason);
-    const name = `fix-choice-${finding.id}`;
-    const pick = (value) => onData(writeChoice(finding, value, extra));
-    const small = ['FIX', 'SKIP'];
-    const noteLabel = option ? (po ? strings.fix_po_note : strings.fix_note) : skip ? strings.fix_skip_reason : strings.fix_instruction;
-    const notePlaceholder = option ? (po ? strings.fix_po_note_placeholder : strings.fix_note_placeholder) : skip ? strings.fix_skip_reason_placeholder : strings.fix_instruction_placeholder;
     const [copied, setCopied] = useState(false);
     const path = finding.file ? `${finding.file}${finding.line ? `:${finding.line}` : ''}` : null;
     const copy = () => navigator.clipboard?.writeText(path).then(() => {
@@ -1019,8 +1023,7 @@ function FixStep({ finding, data, error, label, strings, onData, skipNeedsReason
     });
 
     return (
-        <div className="grid items-start gap-x-10 gap-y-6 text-[15px] leading-6 text-gray-800 dark:text-gray-200 lg:grid-cols-2">
-            <div className="min-w-0 space-y-5">
+        <div className="min-w-0 space-y-5">
             <div className="space-y-2">
                 {label && <div className="text-xs text-gray-500 dark:text-gray-400">{label}</div>}
                 <div className="flex flex-wrap gap-2">
@@ -1048,18 +1051,37 @@ function FixStep({ finding, data, error, label, strings, onData, skipNeedsReason
                 )}
             </div>
 
-                {finding.messageSections?.length ? (
-                    finding.messageSections.map((section, i) => (
-                        <section key={i}>
-                            <h4 className="mb-1 font-bold text-gray-900 dark:text-gray-100">{section.label}</h4>
-                            <Markdown html={section.html} />
-                        </section>
-                    ))
-                ) : (
-                    <Markdown html={finding.messageHtml} />
-                )}
-                {finding.messageAfterHtml && <Markdown html={finding.messageAfterHtml} />}
-            </div>
+            {finding.messageSections?.length ? (
+                finding.messageSections.map((section, i) => (
+                    <section key={i}>
+                        <h4 className="mb-1 font-bold text-gray-900 dark:text-gray-100">{section.label}</h4>
+                        <Markdown html={section.html} />
+                    </section>
+                ))
+            ) : (
+                <Markdown html={finding.messageHtml} />
+            )}
+            {finding.messageAfterHtml && <Markdown html={finding.messageAfterHtml} />}
+        </div>
+    );
+}
+
+function FixStep({ finding, data, error, label, strings, onData, skipNeedsReason = false }) {
+    const po = finding.requiresPoDecision;
+    const options = finding.suggestions ?? [];
+    const { choice, extra } = readChoice(finding, data);
+    const skip = choice === 'SKIP';
+    const option = options.some((o) => optionKey(o) === choice);
+    const required = noteRequired(finding, choice, skipNeedsReason);
+    const name = `fix-choice-${finding.id}`;
+    const pick = (value) => onData(writeChoice(finding, value, extra));
+    const small = ['FIX', 'SKIP'];
+    const noteLabel = option ? (po ? strings.fix_po_note : strings.fix_note) : skip ? strings.fix_skip_reason : strings.fix_instruction;
+    const notePlaceholder = option ? (po ? strings.fix_po_note_placeholder : strings.fix_note_placeholder) : skip ? strings.fix_skip_reason_placeholder : strings.fix_instruction_placeholder;
+
+    return (
+        <div className="grid items-start gap-x-10 gap-y-6 text-[15px] leading-6 text-gray-800 dark:text-gray-200 lg:grid-cols-2">
+            <FindingInfo finding={finding} label={label} strings={strings} />
 
             <div className="min-w-0 space-y-5">
             <fieldset className="min-w-0">
@@ -1200,6 +1222,207 @@ function FixOverview({ findings, data, instructions, error, strings, onPick, onI
                 {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
             </div>
             <p className="text-sm text-gray-600 dark:text-gray-400">{strings.fix_overview_hint}</p>
+        </div>
+    );
+}
+
+// „Posten“: je Befund Kommentar und/oder favorisierte Lösung oder auslassen,
+// danach die Übersicht; gepostet wird als Review mit Bitte um Korrektur.
+function PostDialog({ review, strings, onClose }) {
+    const findings = review.findings;
+    const [step, setStep] = useState(0);
+    const form = useForm({
+        findings: findings.map((f) => ({ id: f.id, skip: false, option: null, comment: '' })),
+        body: '',
+    });
+    const overview = step === findings.length;
+    const missing = (i) => !form.data.findings[i].skip && !form.data.findings[i].option && !form.data.findings[i].comment.trim();
+    const stepError = (i) => form.errors[`findings.${i}.comment`] ?? form.errors[`findings.${i}.option`];
+    const allSkipped = form.data.findings.every((f) => f.skip);
+
+    const submit = () => {
+        const first = findings.findIndex((_, i) => missing(i));
+        if (first >= 0) {
+            form.setError(`findings.${first}.comment`, strings.post_comment_required);
+            setStep(first);
+            return;
+        }
+        form.post(review.postUrl, {
+            preserveScroll: true,
+            onSuccess: onClose,
+            onError: (errors) => {
+                const index = findings.findIndex((_, i) => errors[`findings.${i}.comment`] || errors[`findings.${i}.option`]);
+                if (index >= 0) setStep(index);
+            },
+        });
+    };
+
+    const update = (data) => {
+        form.clearErrors(`findings.${step}.comment`, `findings.${step}.option`);
+        form.setData('findings', form.data.findings.map((f, i) => (i === step ? { ...f, ...data } : f)));
+    };
+
+    const button = 'inline-flex items-center rounded-md px-4 py-2 text-sm font-semibold';
+    const secondary = `${button} border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700`;
+    const primary = `${button} bg-indigo-600 text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50`;
+
+    return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-8 lg:p-12">
+            <div className="fixed inset-0 bg-gray-500/75 dark:bg-gray-900/75" onClick={onClose}></div>
+            <div role="dialog" aria-modal="true" aria-labelledby="post-dialog-title" className="relative flex h-full max-h-[1100px] w-full max-w-[1280px] flex-col rounded-lg bg-white dark:bg-gray-800 shadow-xl">
+                <header className="border-b border-gray-100 dark:border-gray-700 px-6 py-4">
+                    <h2 id="post-dialog-title" className="text-lg font-medium text-gray-900 dark:text-gray-100">{strings.post_title}</h2>
+                    <ol className="mt-3 flex gap-1" aria-hidden="true">
+                        {[...findings, null].map((f, i) => (
+                            <li key={f?.id ?? 'overview'}>
+                                <button
+                                    type="button"
+                                    tabIndex={-1}
+                                    onClick={() => setStep(i)}
+                                    className={`h-1.5 w-6 rounded ${i === step ? 'bg-indigo-600' : stepError(i) ? 'bg-red-400' : i < findings.length && form.data.findings[i].skip ? 'bg-gray-300 dark:bg-gray-600' : 'bg-indigo-200 dark:bg-indigo-900'}`}
+                                />
+                            </li>
+                        ))}
+                    </ol>
+                </header>
+
+                <div className="min-h-0 flex-1 overflow-y-auto p-6">
+                    {overview ? (
+                        <PostOverview
+                            findings={findings}
+                            data={form.data.findings}
+                            body={form.data.body}
+                            errors={form.errors}
+                            strings={strings}
+                            onPick={setStep}
+                            onBody={(value) => form.setData('body', value)}
+                        />
+                    ) : (
+                        <PostStep
+                            finding={findings[step]}
+                            data={form.data.findings[step]}
+                            error={stepError(step)}
+                            label={strings.fix_step.replace(':n', step + 1).replace(':total', findings.length)}
+                            strings={strings}
+                            onData={update}
+                        />
+                    )}
+                </div>
+
+                <footer className="flex justify-between gap-3 border-t border-gray-100 dark:border-gray-700 px-6 py-4">
+                    <button type="button" onClick={onClose} className={secondary}>{strings.fix_cancel}</button>
+                    <div className="flex gap-3">
+                        {step > 0 && <button type="button" onClick={() => setStep(step - 1)} className={secondary}>{strings.fix_back}</button>}
+                        {overview ? (
+                            <button type="button" onClick={submit} disabled={form.processing || allSkipped} className={primary}>{strings.post_submit}</button>
+                        ) : (
+                            <button type="button" onClick={() => setStep(step + 1)} className={primary}>{strings.fix_next}</button>
+                        )}
+                    </div>
+                </footer>
+            </div>
+        </div>
+    );
+}
+
+function PostStep({ finding, data, error, label, strings, onData }) {
+    const options = finding.suggestions ?? [];
+    const name = `post-choice-${finding.id}`;
+    const choice = data.skip ? 'SKIP' : data.option ?? 'NONE';
+    const pick = (value) => onData(value === 'SKIP' ? { skip: true, option: null } : { skip: false, option: value === 'NONE' ? null : value });
+
+    return (
+        <div className="grid items-start gap-x-10 gap-y-6 text-[15px] leading-6 text-gray-800 dark:text-gray-200 lg:grid-cols-2">
+            <FindingInfo finding={finding} label={label} strings={strings} />
+
+            <div className="min-w-0 space-y-5">
+                <fieldset className="min-w-0">
+                    <legend className="float-left font-semibold text-gray-900 dark:text-gray-100">{strings.post_how}</legend>
+                    {hasPercent(options) && <span className="float-right pt-0.5 text-[13px] leading-5 text-gray-500 dark:text-gray-400">{strings.suggestions_percent_hint}</span>}
+                    <div className="clear-both space-y-2.5 pt-2.5">
+                        {options.map((option) => (
+                            <label key={optionKey(option)} className={`${OPTION_BOX} grid ${hasBadge(option) ? 'grid-cols-[56px_1fr_24px] pl-3' : 'grid-cols-[1fr_24px] pl-4'} items-start gap-4 py-3 pr-3.5`}>
+                                <input type="radio" name={name} checked={choice === optionKey(option)} onChange={() => pick(optionKey(option))} className="sr-only" />
+                                <OptionBadge option={option} />
+                                <span className="flex min-w-0 flex-col gap-1 [&_code]:border [&_code]:border-gray-200 [&_code]:bg-white dark:[&_code]:border-gray-700 dark:[&_code]:bg-gray-800">
+                                    {option.titleHtml && <span className="font-semibold text-gray-900 dark:text-gray-100" dangerouslySetInnerHTML={{ __html: option.titleHtml }} />}
+                                    <Markdown html={option.html} />
+                                </span>
+                                <Check />
+                            </label>
+                        ))}
+                        <div className="grid gap-2.5 sm:grid-cols-2">
+                            {['NONE', 'SKIP'].map((value) => (
+                                <label key={value} className={`${OPTION_BOX} grid min-h-12 grid-cols-[1fr_24px] items-center gap-3 py-2.5 pl-4 pr-3.5`}>
+                                    <input type="radio" name={name} checked={choice === value} onChange={() => pick(value)} className="sr-only" />
+                                    <span className="font-semibold text-gray-900 dark:text-gray-100">{value === 'SKIP' ? strings.post_skip : strings.post_no_option}</span>
+                                    <Check />
+                                </label>
+                            ))}
+                        </div>
+                    </div>
+                </fieldset>
+
+                {!data.skip && (
+                    <div className="space-y-1.5">
+                        <div className="flex items-baseline justify-between gap-3">
+                            <label htmlFor={`post-comment-${finding.id}`} className="font-semibold text-gray-900 dark:text-gray-100">{strings.post_comment}</label>
+                            <span className="text-[13px] leading-5 text-gray-500 dark:text-gray-400">{data.option ? strings.fix_optional : strings.fix_required}</span>
+                        </div>
+                        <textarea
+                            id={`post-comment-${finding.id}`}
+                            rows={5}
+                            value={data.comment}
+                            onChange={(e) => onData({ comment: e.target.value })}
+                            placeholder={strings.post_comment_placeholder}
+                            className="block w-full rounded-lg border-gray-400 px-3.5 py-2.5 text-[15px] leading-6 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100 focus:border-indigo-500 focus:ring-indigo-500"
+                        />
+                        {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+}
+
+function PostOverview({ findings, data, body, errors, strings, onPick, onBody }) {
+    return (
+        <div className="space-y-3">
+            <h3 className="font-semibold text-gray-900 dark:text-gray-100">{strings.fix_overview}</h3>
+            <ul className="divide-y divide-gray-100 dark:divide-gray-700 text-sm">
+                {findings.map((f, i) => {
+                    const d = data[i];
+                    const option = f.suggestions?.find((o) => optionKey(o) === d.option);
+                    const error = errors[`findings.${i}.comment`] ?? errors[`findings.${i}.option`];
+                    return (
+                        <li key={f.id} className="py-2">
+                            <button type="button" onClick={() => onPick(i)} className="flex w-full flex-wrap items-baseline gap-2 text-left hover:underline">
+                                <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${d.skip ? FIX_TONE.SKIP : FIX_TONE.FIX}`}>{d.skip ? strings.post_skipped : strings.post_included}</span>
+                                {option && <span className="text-xs font-medium text-indigo-700 dark:text-indigo-300">{option.letter ? withLetter(strings.post_favorite_letter, option.letter) : strings.post_favorite}</span>}
+                                <span className="text-gray-900 dark:text-gray-100">{f.title}</span>
+                            </button>
+                            {!d.skip && d.comment.trim() && <p className="mt-0.5 whitespace-pre-wrap text-xs text-gray-500 dark:text-gray-400">{d.comment}</p>}
+                            {error && <p className="mt-0.5 text-xs text-red-600 dark:text-red-400">{error}</p>}
+                        </li>
+                    );
+                })}
+            </ul>
+            <div className="space-y-1.5 pt-2">
+                <div className="flex items-baseline justify-between gap-3">
+                    <label htmlFor="post-body" className="font-semibold text-gray-900 dark:text-gray-100">{strings.post_body}</label>
+                    <span className="text-[13px] leading-5 text-gray-500 dark:text-gray-400">{strings.fix_optional}</span>
+                </div>
+                <textarea
+                    id="post-body"
+                    rows={4}
+                    value={body}
+                    onChange={(e) => onBody(e.target.value)}
+                    placeholder={strings.post_body_placeholder}
+                    className="block w-full rounded-lg border-gray-400 px-3.5 py-2.5 text-[15px] leading-6 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100 focus:border-indigo-500 focus:ring-indigo-500"
+                />
+                {(errors.body || errors.findings) && <p className="text-sm text-red-600 dark:text-red-400">{errors.body ?? errors.findings}</p>}
+            </div>
+            <p className="text-sm text-gray-600 dark:text-gray-400">{data.every((d) => d.skip) ? strings.post_nothing : strings.post_overview_hint}</p>
         </div>
     );
 }

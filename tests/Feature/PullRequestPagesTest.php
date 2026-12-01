@@ -7,6 +7,7 @@ use App\Models\Organization;
 use App\Models\Project;
 use App\Models\PullRequest;
 use App\Models\PullRequestReview;
+use App\Models\ReviewFinding;
 use App\Models\Task;
 use App\Models\User;
 use App\Support\PsReviewSkill;
@@ -881,5 +882,114 @@ class PullRequestPagesTest extends TestCase
         $this->actingAs($me)
             ->post(route('pull-requests.finding-fix', [$pullRequest, $review, $foreign]), ['decision' => 'FIX'])
             ->assertNotFound();
+    }
+
+    /** @return array{0: PullRequest, 1: PullRequestReview, 2: ReviewFinding, 3: ReviewFinding} */
+    private function reviewToPost(User $reviewer): array
+    {
+        [$pullRequest, $review] = $this->reviewWithPoFinding($reviewer);
+        $nit = $review->findingItems()->where('requires_po_decision', false)->sole();
+        $rule = $review->findingItems()->where('requires_po_decision', true)->sole();
+        $rule->update(['message' => "Regel fehlt.\n\n- **A (70 %):** Regel im Service prüfen\n- **B (30 %):** Regel im Formular prüfen"]);
+
+        return [$pullRequest, $review, $nit, $rule];
+    }
+
+    public function test_posting_findings_sends_a_review_requesting_changes(): void
+    {
+        config(['planstack.github_token' => 'test-token', 'planstack.github_api' => 'https://api.github.com']);
+        Http::fake(['api.github.com/repos/clockodo-intern/main/pulls/31/reviews' => Http::response(['html_url' => 'https://github.com/clockodo-intern/main/pull/31#pullrequestreview-1'])]);
+        $me = $this->member('Ich Selbst');
+        [$pullRequest, $review, $nit, $rule] = $this->reviewToPost($me);
+
+        $this->actingAs($me)
+            ->get(route('pull-requests.show', $pullRequest))
+            ->assertInertia(fn (Assert $page) => $page->where('reviews.0.postUrl', route('pull-requests.post', [$pullRequest, $review])));
+
+        $this->actingAs($me)
+            ->post(route('pull-requests.post', [$pullRequest, $review]), [
+                'findings' => [
+                    ['id' => $nit->id, 'skip' => true, 'option' => null, 'comment' => 'egal'],
+                    ['id' => $rule->id, 'skip' => false, 'option' => 'B', 'comment' => '  Bitte mit Test.  '],
+                ],
+                'body' => 'Sonst passt es.',
+            ])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('posted_review_url', 'https://github.com/clockodo-intern/main/pull/31#pullrequestreview-1');
+
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request) => $request->method() === 'POST'
+            && $request['event'] === 'REQUEST_CHANGES'
+            && ! isset($request['comments'])
+            && str_starts_with($request['body'], "Bitte korrigiere die folgenden Punkte.\n\nSonst passt es.\n\n### 1. Fachregel (Wichtig)\n\nBitte mit Test.\n\n**Favorisierte Lösung (Vorschlag B):** Regel im Formular prüfen")
+            && str_contains($request['body'], "<details><summary>Befund aus dem Review</summary>\n\nRegel fehlt.\n\n</details>")
+            && ! str_contains($request['body'], 'Nit')
+            && str_ends_with($request['body'], '— Ich Selbst'));
+    }
+
+    public function test_findings_with_a_line_are_posted_on_the_code_and_fall_back_to_the_body(): void
+    {
+        config(['planstack.github_token' => 'test-token', 'planstack.github_api' => 'https://api.github.com']);
+        Http::fake(['api.github.com/repos/clockodo-intern/main/pulls/31/reviews' => Http::sequence()
+            ->push(['message' => 'Line could not be resolved'], 422)
+            ->push(['message' => 'Can not request changes on your own pull request'], 422)
+            ->push(['html_url' => 'https://github.com/x'])]);
+        $me = $this->member('Ich Selbst');
+        [$pullRequest, $review, $nit] = $this->reviewToPost($me);
+        $nit->update(['file' => 'app/Foo.php', 'line' => 12]);
+
+        $this->actingAs($me)
+            ->post(route('pull-requests.post', [$pullRequest, $review]), [
+                'findings' => $review->findingItems()->get()->map(fn ($f) => ['id' => $f->id, 'skip' => false, 'option' => null, 'comment' => "Zu {$f->title}"])->all(),
+            ])
+            ->assertSessionHasNoErrors();
+
+        $sent = Http::recorded()->map(fn ($pair) => $pair[0]);
+        $this->assertCount(3, $sent);
+        $this->assertSame('REQUEST_CHANGES', $sent[0]['event']);
+        $this->assertSame([['path' => 'app/Foo.php', 'line' => 12, 'side' => 'RIGHT', 'body' => "**Nit** (Hinweis)\n\nZu Nit\n\n<details><summary>Befund aus dem Review</summary>\n\n**fett**\n\n</details>"]], $sent[0]['comments']);
+        $this->assertSame('aaa', $sent[0]['commit_id']);
+        $this->assertStringContainsString('Anmerkungen direkt am Code: 1', $sent[0]['body']);
+        $this->assertStringNotContainsString('Zu Nit', $sent[0]['body']);
+        $this->assertSame('REQUEST_CHANGES', $sent[1]['event']);
+        $this->assertArrayNotHasKey('comments', $sent[1]->data());
+        $this->assertStringContainsString("`app/Foo.php:12`\n\nZu Nit", $sent[1]['body']);
+        $this->assertSame('COMMENT', $sent[2]['event']);
+    }
+
+    public function test_every_posted_finding_needs_a_comment_or_a_solution(): void
+    {
+        config(['planstack.github_token' => 'test-token', 'planstack.github_api' => 'https://api.github.com']);
+        Http::fake();
+        $me = $this->member('Ich Selbst');
+        [$pullRequest, $review, $nit, $rule] = $this->reviewToPost($me);
+        $post = fn (array $findings) => $this->actingAs($me)->post(route('pull-requests.post', [$pullRequest, $review]), ['findings' => $findings]);
+
+        $post([
+            ['id' => $nit->id, 'skip' => false, 'option' => null, 'comment' => '  '],
+            ['id' => $rule->id, 'skip' => false, 'option' => 'C', 'comment' => ''],
+        ])->assertSessionHasErrors(['findings.0.comment', 'findings.1.option']);
+
+        $post([
+            ['id' => $nit->id, 'skip' => true],
+            ['id' => $rule->id, 'skip' => true],
+        ])->assertSessionHasErrors('findings');
+
+        Http::assertNothingSent();
+    }
+
+    public function test_a_merged_pull_request_cannot_be_posted(): void
+    {
+        $me = $this->member('Ich Selbst');
+        [$pullRequest, $review, $nit, $rule] = $this->reviewToPost($me);
+        $pullRequest->update(['state' => 'MERGED']);
+
+        $this->actingAs($me)
+            ->post(route('pull-requests.post', [$pullRequest, $review]), ['findings' => [
+                ['id' => $nit->id, 'skip' => false, 'comment' => 'x'],
+                ['id' => $rule->id, 'skip' => true],
+            ]])
+            ->assertStatus(409);
     }
 }
