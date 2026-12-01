@@ -6,6 +6,22 @@
 return [
     'releases' => [
         [
+            'version' => '2.14.1',
+            'date' => '2026-12-01',
+            'tldr' => [
+                'de' => ['Befunde posten: Kommentar je Befund ist jetzt optional'],
+                'en' => ['Post findings: the comment per finding is now optional'],
+            ],
+            'changes' => [
+                'de' => [
+                    'Beim Posten von Befunden musst du keinen Kommentar mehr schreiben oder eine Lösung wählen. Ohne beides geht der Befund mit seinem ursprünglichen Text auf GitHub.',
+                ],
+                'en' => [
+                    'When posting findings you no longer have to write a comment or pick a solution. Without either, the finding is posted with its original text.',
+                ],
+            ],
+        ],
+        [
             'version' => '2.14.0',
             'date' => '2026-12-01',
             'tldr' => [

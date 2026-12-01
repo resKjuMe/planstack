@@ -1226,7 +1226,7 @@ function FixOverview({ findings, data, instructions, error, strings, onPick, onI
     );
 }
 
-// „Posten“: je Befund Kommentar und/oder favorisierte Lösung oder auslassen,
+// „Posten“: je Befund optional Kommentar und favorisierte Lösung oder auslassen,
 // danach die Übersicht; gepostet wird als Review mit Bitte um Korrektur.
 function PostDialog({ review, strings, onClose }) {
     const findings = review.findings;
@@ -1236,17 +1236,10 @@ function PostDialog({ review, strings, onClose }) {
         body: '',
     });
     const overview = step === findings.length;
-    const missing = (i) => !form.data.findings[i].skip && !form.data.findings[i].option && !form.data.findings[i].comment.trim();
     const stepError = (i) => form.errors[`findings.${i}.comment`] ?? form.errors[`findings.${i}.option`];
     const allSkipped = form.data.findings.every((f) => f.skip);
 
     const submit = () => {
-        const first = findings.findIndex((_, i) => missing(i));
-        if (first >= 0) {
-            form.setError(`findings.${first}.comment`, strings.post_comment_required);
-            setStep(first);
-            return;
-        }
         form.post(review.postUrl, {
             preserveScroll: true,
             onSuccess: onClose,
@@ -1367,7 +1360,7 @@ function PostStep({ finding, data, error, label, strings, onData }) {
                     <div className="space-y-1.5">
                         <div className="flex items-baseline justify-between gap-3">
                             <label htmlFor={`post-comment-${finding.id}`} className="font-semibold text-gray-900 dark:text-gray-100">{strings.post_comment}</label>
-                            <span className="text-[13px] leading-5 text-gray-500 dark:text-gray-400">{data.option ? strings.fix_optional : strings.fix_required}</span>
+                            <span className="text-[13px] leading-5 text-gray-500 dark:text-gray-400">{strings.fix_optional}</span>
                         </div>
                         <textarea
                             id={`post-comment-${finding.id}`}

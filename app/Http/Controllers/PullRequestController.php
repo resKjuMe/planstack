@@ -359,11 +359,6 @@ class PullRequestController extends Controller
                     continue;
                 }
             }
-            if ($comment === '' && $option === null) {
-                $errors["findings.{$index}.comment"] = __('pull_requests.post_comment_required');
-
-                continue;
-            }
             $items[] = ['finding' => $finding, 'comment' => $comment, 'option' => $option];
         }
         if ($errors !== []) {
