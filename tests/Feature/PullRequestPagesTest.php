@@ -958,7 +958,24 @@ class PullRequestPagesTest extends TestCase
         $this->assertSame('COMMENT', $sent[2]['event']);
     }
 
-    public function test_every_posted_finding_needs_a_comment_or_a_solution(): void
+    public function test_a_finding_can_be_posted_without_a_comment(): void
+    {
+        config(['planstack.github_token' => 'test-token', 'planstack.github_api' => 'https://api.github.com']);
+        Http::fake(['api.github.com/*' => Http::response(['html_url' => 'https://github.com/x'])]);
+        $me = $this->member('Ich Selbst');
+        [$pullRequest, $review, $nit, $rule] = $this->reviewToPost($me);
+
+        $this->actingAs($me)
+            ->post(route('pull-requests.post', [$pullRequest, $review]), ['findings' => [
+                ['id' => $nit->id, 'skip' => true],
+                ['id' => $rule->id, 'skip' => false, 'option' => null, 'comment' => '  '],
+            ]])
+            ->assertSessionHasNoErrors();
+
+        Http::assertSent(fn ($request) => str_contains($request['body'], "### 1. Fachregel (Wichtig)\n\n<details><summary>Befund aus dem Review</summary>\n\nRegel fehlt.\n\n</details>"));
+    }
+
+    public function test_an_unknown_solution_or_nothing_to_post_is_rejected(): void
     {
         config(['planstack.github_token' => 'test-token', 'planstack.github_api' => 'https://api.github.com']);
         Http::fake();
@@ -967,9 +984,9 @@ class PullRequestPagesTest extends TestCase
         $post = fn (array $findings) => $this->actingAs($me)->post(route('pull-requests.post', [$pullRequest, $review]), ['findings' => $findings]);
 
         $post([
-            ['id' => $nit->id, 'skip' => false, 'option' => null, 'comment' => '  '],
+            ['id' => $nit->id, 'skip' => false, 'option' => null, 'comment' => ''],
             ['id' => $rule->id, 'skip' => false, 'option' => 'C', 'comment' => ''],
-        ])->assertSessionHasErrors(['findings.0.comment', 'findings.1.option']);
+        ])->assertSessionHasErrors('findings.1.option')->assertSessionDoesntHaveErrors('findings.0.comment');
 
         $post([
             ['id' => $nit->id, 'skip' => true],

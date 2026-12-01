@@ -240,7 +240,6 @@ return [
     'post_included' => 'Will be posted',
     'post_comment' => 'Comment',
     'post_comment_placeholder' => 'What should be changed? Appears in the review on GitHub.',
-    'post_comment_required' => 'Write a comment or pick a solution – or leave the finding out.',
     'post_option_unknown' => 'This finding has no such suggestion.',
     'post_nothing' => 'All findings are left out – there is nothing to post.',
     'post_body' => 'General comment',

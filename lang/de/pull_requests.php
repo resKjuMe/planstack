@@ -240,7 +240,6 @@ return [
     'post_included' => 'Wird gepostet',
     'post_comment' => 'Kommentar',
     'post_comment_placeholder' => 'Was soll geändert werden? Steht im Review auf GitHub.',
-    'post_comment_required' => 'Bitte einen Kommentar schreiben oder eine Lösung wählen – oder den Befund auslassen.',
     'post_option_unknown' => 'Diesen Vorschlag gibt es bei dem Befund nicht.',
     'post_nothing' => 'Alle Befunde sind ausgelassen – es gibt nichts zu posten.',
     'post_body' => 'Allgemeiner Kommentar',
