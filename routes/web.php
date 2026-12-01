@@ -192,6 +192,7 @@ Route::middleware('auth')->group(function () {
     Route::post('pull-requests/{pullRequest}/check', [PullRequestController::class, 'toggleChecked'])->name('pull-requests.check');
     Route::post('pull-requests/{pullRequest}/reviews/{review}/fix', [PullRequestController::class, 'requestFix'])->name('pull-requests.fix');
     Route::post('pull-requests/{pullRequest}/reviews/{review}/findings/{finding}/fix', [PullRequestController::class, 'requestFindingFix'])->name('pull-requests.finding-fix');
+    Route::post('pull-requests/{pullRequest}/reviews/{review}/post', [PullRequestController::class, 'postReview'])->name('pull-requests.post');
 
     // Teams
     Route::resource('teams', TeamController::class)

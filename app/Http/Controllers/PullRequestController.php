@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Support\FindingSuggestions;
 use App\Support\PsReviewSkill;
 use App\Support\PullRequestCommits;
+use App\Support\PullRequestReviewPost;
 use App\Support\PullRequestRows;
 use App\Support\PullRequestSkippedFindings;
 use App\Support\PullRequestStateSync;
@@ -319,6 +320,68 @@ class PullRequestController extends Controller
         return back();
     }
 
+    /**
+     * Postet die ausgewählten Befunde mit eigenen Kommentaren und favorisierter
+     * Lösung als Review mit Bitte um Korrektur auf GitHub.
+     */
+    public function postReview(Request $request, PullRequest $pullRequest, PullRequestReview $review, PullRequestReviewPost $poster): RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless($pullRequest->organization_id === $user->organization_id, 404);
+        abort_unless($review->pull_request_id === $pullRequest->id, 404);
+        abort_unless($this->isPostable($pullRequest, $review), 409);
+
+        $findings = $review->findingItems()->get()->keyBy('id');
+        $data = $request->validate([
+            'findings' => ['required', 'array', 'size:'.$findings->count()],
+            'findings.*.id' => ['required', 'integer', 'distinct', Rule::in($findings->keys()->all())],
+            'findings.*.skip' => ['required', 'boolean'],
+            'findings.*.option' => ['nullable', 'string', 'max:8'],
+            'findings.*.comment' => ['nullable', 'string', 'max:5000'],
+            'body' => ['nullable', 'string', 'max:5000'],
+        ]);
+
+        $items = [];
+        $errors = [];
+        foreach ($data['findings'] as $index => $entry) {
+            if ($entry['skip']) {
+                continue;
+            }
+            $finding = $findings[$entry['id']];
+            $comment = trim((string) ($entry['comment'] ?? ''));
+            $option = null;
+            if (($entry['option'] ?? null) !== null) {
+                $option = collect(FindingSuggestions::parse($finding->message)['options'] ?? [])
+                    ->first(fn (array $o) => ($o['letter'] ?? 'ONE') === $entry['option']);
+                if ($option === null) {
+                    $errors["findings.{$index}.option"] = __('pull_requests.post_option_unknown');
+
+                    continue;
+                }
+            }
+            if ($comment === '' && $option === null) {
+                $errors["findings.{$index}.comment"] = __('pull_requests.post_comment_required');
+
+                continue;
+            }
+            $items[] = ['finding' => $finding, 'comment' => $comment, 'option' => $option];
+        }
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
+        if ($items === []) {
+            throw ValidationException::withMessages(['findings' => __('pull_requests.post_nothing')]);
+        }
+
+        try {
+            $url = $poster->post($pullRequest, $review, $items, (string) ($data['body'] ?? ''), $user);
+        } catch (RuntimeException $e) {
+            throw ValidationException::withMessages(['body' => $e->getMessage()]);
+        }
+
+        return back()->with('posted_review_url', $url);
+    }
+
     public function show(Request $request, PullRequest $pullRequest): InertiaResponse
     {
         $user = $request->user();
@@ -364,6 +427,7 @@ class PullRequestController extends Controller
                 ],
                 'fixInstructions' => $review->fix_instructions,
                 'fixUrl' => ($fixable = $this->isFixable($pullRequest, $review)) ? route('pull-requests.fix', [$pullRequest, $review]) : null,
+                'postUrl' => $this->isPostable($pullRequest, $review) ? route('pull-requests.post', [$pullRequest, $review]) : null,
                 'findings' => $review->findingItems
                     ->sortBy(fn (ReviewFinding $f) => [array_search($f->level->value, ['CRITICAL', 'IMPORTANT', 'HINT'], true), $f->file, $f->line])
                     ->map(fn (ReviewFinding $f) => [
@@ -390,6 +454,7 @@ class PullRequestController extends Controller
             // Der GitHub-Abruf soll den ersten Seitenaufbau nicht bremsen.
             'commitHistory' => Inertia::defer(fn () => app(PullRequestCommits::class)->for($pullRequest)),
             'backUrl' => route('pull-requests.index'),
+            'postedReviewUrl' => session('posted_review_url'),
             'psReviewSkill' => ['version' => PsReviewSkill::version(), 'downloadUrl' => route('skill.ps-review.download')],
             'strings' => __('pull_requests'),
         ]);
@@ -408,6 +473,19 @@ class PullRequestController extends Controller
         $latestId = $pullRequest->reviews()->finished()->latest('review_started_at')->latest('id')->value('id');
 
         return $latestId === $review->id;
+    }
+
+    /**
+     * Posten geht wie Fixen nur fürs neueste abgeschlossene Review eines offenen
+     * PR mit Befunden, ein laufender Fix-Lauf stört dabei nicht.
+     */
+    private function isPostable(PullRequest $pullRequest, PullRequestReview $review): bool
+    {
+        if ($pullRequest->state !== PullRequestState::OPEN || ! $review->isFinished() || $review->findings < 1) {
+            return false;
+        }
+
+        return $pullRequest->reviews()->finished()->latest('review_started_at')->latest('id')->value('id') === $review->id;
     }
 
     /**
