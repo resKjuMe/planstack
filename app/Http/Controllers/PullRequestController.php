@@ -290,12 +290,7 @@ class PullRequestController extends Controller
 
             DB::transaction(function () use ($pullRequest, $review, $finding, $body) {
                 $pullRequest->update(['description' => $body]);
-                $counter = 'findings_'.strtolower($finding->level->value);
-                $review->update([
-                    'findings' => max(0, $review->findings - 1),
-                    $counter => max(0, (int) $review->{$counter} - 1),
-                ]);
-                $finding->delete();
+                $this->removeFinding($review, $finding);
             });
 
             return back();
@@ -318,6 +313,30 @@ class PullRequestController extends Controller
         });
 
         return back();
+    }
+
+    /**
+     * „Ablehnen“: Befund ohne Fix und ohne Vermerk im PR-Body aus dem Review löschen.
+     */
+    public function rejectFinding(Request $request, PullRequest $pullRequest, PullRequestReview $review, ReviewFinding $finding): RedirectResponse
+    {
+        abort_unless($pullRequest->organization_id === $request->user()->organization_id, 404);
+        abort_unless($review->pull_request_id === $pullRequest->id && $finding->pull_request_review_id === $review->id, 404);
+        abort_unless($this->isFixable($pullRequest, $review), 409);
+
+        DB::transaction(fn () => $this->removeFinding($review, $finding));
+
+        return back();
+    }
+
+    private function removeFinding(PullRequestReview $review, ReviewFinding $finding): void
+    {
+        $counter = 'findings_'.strtolower($finding->level->value);
+        $review->update([
+            'findings' => max(0, $review->findings - 1),
+            $counter => max(0, (int) $review->{$counter} - 1),
+        ]);
+        $finding->delete();
     }
 
     /**
@@ -428,6 +447,7 @@ class PullRequestController extends Controller
                     ->map(fn (ReviewFinding $f) => [
                         'id' => $f->id,
                         'fixUrl' => $fixable ? route('pull-requests.finding-fix', [$pullRequest, $review, $f]) : null,
+                        'rejectUrl' => $fixable ? route('pull-requests.finding-reject', [$pullRequest, $review, $f]) : null,
                         'level' => $f->level->value,
                         'type' => $f->type->value,
                         'requiresPoDecision' => $f->requires_po_decision,

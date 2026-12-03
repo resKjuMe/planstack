@@ -872,6 +872,47 @@ class PullRequestPagesTest extends TestCase
         $this->assertSame(2, $review->fresh()->findings);
     }
 
+    public function test_rejecting_a_finding_deletes_it_without_touching_the_pr_body(): void
+    {
+        Http::fake();
+        $me = $this->member('Ich Selbst');
+        [$pullRequest, $review] = $this->reviewWithPoFinding($me);
+        $review->update(['findings_hint' => 1, 'findings_important' => 1]);
+        $nit = $review->findingItems()->where('requires_po_decision', false)->sole();
+        $description = $pullRequest->description;
+
+        $this->actingAs($me)
+            ->get(route('pull-requests.show', $pullRequest))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('reviews.0.findings.1.rejectUrl', route('pull-requests.finding-reject', [$pullRequest, $review, $nit])));
+
+        $this->actingAs($me)
+            ->delete(route('pull-requests.finding-reject', [$pullRequest, $review, $nit]))
+            ->assertRedirect();
+
+        Http::assertNothingSent();
+        $this->assertNull($nit->fresh());
+        $review->refresh();
+        $this->assertSame(1, $review->findings);
+        $this->assertSame(0, $review->findings_hint);
+        $this->assertSame(1, $review->findings_important);
+        $this->assertSame($description, $pullRequest->fresh()->description);
+    }
+
+    public function test_rejecting_a_finding_of_another_organization_is_not_found(): void
+    {
+        $me = $this->member('Ich Selbst');
+        [$pullRequest, $review] = $this->reviewWithPoFinding($me);
+        $nit = $review->findingItems()->where('requires_po_decision', false)->sole();
+        $stranger = $this->member('Eve Fremd', Organization::factory()->create());
+
+        $this->actingAs($stranger)
+            ->delete(route('pull-requests.finding-reject', [$pullRequest, $review, $nit]))
+            ->assertNotFound();
+
+        $this->assertNotNull($nit->fresh());
+    }
+
     public function test_a_finding_of_another_review_is_not_found(): void
     {
         $me = $this->member('Ich Selbst');
