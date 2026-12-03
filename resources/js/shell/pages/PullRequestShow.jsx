@@ -518,7 +518,7 @@ function FindingRow({ finding, pr, strings, open, onToggle, readOnly = false }) 
                 type="button"
                 onClick={onToggle}
                 aria-expanded={open}
-                className={`flex w-full flex-wrap items-start gap-x-3 gap-y-1 rounded-lg py-3.5 pl-4 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-600 ${fixable ? 'pr-28' : 'pr-4'}`}
+                className={`flex w-full flex-wrap items-start gap-x-3 gap-y-1 rounded-lg py-3.5 pl-4 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-600 ${fixable ? 'pr-56' : 'pr-4'}`}
             >
                 <Chevron open={open} />
                 <span className="w-[4.5rem] flex-none"><span className={`rounded px-2 py-0.5 text-[13px] font-medium ${LEVEL_TONE[finding.level]}`}>{strings[`level_${finding.level}`]}</span></span>
@@ -535,9 +535,12 @@ function FindingRow({ finding, pr, strings, open, onToggle, readOnly = false }) 
                 </span>
             </button>
             {fixable && (
-                <button type="button" onClick={() => setFixing(true)} title={strings.fix_finding_hint} className="absolute right-3.5 top-3 min-h-9 rounded-md bg-indigo-600 px-3.5 text-sm font-semibold text-white hover:bg-indigo-500">
-                    {strings.fix_finding}
-                </button>
+                <div className="absolute right-3.5 top-3 flex gap-2">
+                    {finding.rejectUrl && <RejectFindingButton finding={finding} strings={strings} />}
+                    <button type="button" onClick={() => setFixing(true)} title={strings.fix_finding_hint} className="min-h-9 rounded-md bg-indigo-600 px-3.5 text-sm font-semibold text-white hover:bg-indigo-500">
+                        {strings.fix_finding}
+                    </button>
+                </div>
             )}
             {fixing && <FindingFixDialog finding={finding} pr={pr} strings={strings} onClose={() => setFixing(false)} />}
             {open && (
@@ -550,6 +553,34 @@ function FindingRow({ finding, pr, strings, open, onToggle, readOnly = false }) 
                 </div>
             )}
         </article>
+    );
+}
+
+// Zweistufig: erster Klick fragt nach, zweiter löscht den Befund.
+function RejectFindingButton({ finding, strings }) {
+    const [confirming, setConfirming] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const reject = () => {
+        if (!confirming) {
+            setConfirming(true);
+            return;
+        }
+        setBusy(true);
+        router.delete(finding.rejectUrl, { preserveScroll: true, onFinish: () => setBusy(false) });
+    };
+    return (
+        <button
+            type="button"
+            onClick={reject}
+            onBlur={() => setConfirming(false)}
+            disabled={busy}
+            title={strings.reject_finding_hint}
+            className={`min-h-9 rounded-md border px-3.5 text-sm font-semibold disabled:opacity-60 ${confirming
+                ? 'border-red-600 bg-red-600 text-white hover:bg-red-500'
+                : 'border-gray-300 bg-white text-gray-800 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700'}`}
+        >
+            {confirming ? strings.reject_finding_confirm : strings.reject_finding}
+        </button>
     );
 }
 
