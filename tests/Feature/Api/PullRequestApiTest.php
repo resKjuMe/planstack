@@ -309,6 +309,62 @@ class PullRequestApiTest extends TestCase
         $this->putJson("/api/pull-requests/{$otherId}/reviews/{$reviewId}", $this->reviewPayload())->assertNotFound();
     }
 
+    public function test_record_post_stores_the_posted_iteration_with_its_commit(): void
+    {
+        $user = $this->member();
+        Sanctum::actingAs($user);
+        [$id, $reviewId] = $this->startedReview();
+        $this->putJson("/api/pull-requests/{$id}/reviews/{$reviewId}", $this->reviewPayload())->assertOk();
+
+        $this->postJson("/api/pull-requests/{$id}/reviews/{$reviewId}/posts", [
+            'kind' => 'review',
+            'event' => 'REQUEST_CHANGES',
+            'github_id' => 3456,
+            'url' => 'https://github.com/clockodo-intern/main/pull/9050#pullrequestreview-3456',
+            'commit_sha' => 'abc1234def5678abc1234def5678abc1234def56',
+            'inline_comments' => 2,
+            'findings_posted' => 4,
+        ])
+            ->assertCreated()
+            ->assertJsonPath('data.reviewId', $reviewId)
+            ->assertJsonPath('data.source', 'skill')
+            ->assertJsonPath('data.otherCommit', false)
+            ->assertJsonPath('data.stale', false);
+
+        $post = PullRequestReview::findOrFail($reviewId)->posts()->sole();
+        $this->assertSame([$user->id, 3456, 2, 4], [$post->user_id, $post->github_id, $post->inline_comments, $post->findings_posted]);
+    }
+
+    public function test_record_post_of_a_summary_comment_has_no_event_or_inline_comments(): void
+    {
+        Sanctum::actingAs($this->member());
+        [$id, $reviewId] = $this->startedReview();
+        $this->putJson("/api/pull-requests/{$id}/reviews/{$reviewId}", $this->reviewPayload())->assertOk();
+
+        $this->postJson("/api/pull-requests/{$id}/reviews/{$reviewId}/posts", ['kind' => 'comment', 'event' => 'APPROVE', 'inline_comments' => 3])
+            ->assertCreated();
+
+        $post = PullRequestReview::findOrFail($reviewId)->posts()->sole();
+        $this->assertSame(['comment', null, 0], [$post->kind, $post->event, $post->inline_comments]);
+    }
+
+    public function test_record_post_needs_a_finished_review_of_this_pull_request_and_an_event(): void
+    {
+        Sanctum::actingAs($this->member());
+        [$id, $reviewId] = $this->startedReview();
+        $otherId = $this->putJson('/api/pull-requests', $this->pullRequestPayload(['pull_request_id' => 1]))->json('data.id');
+
+        $this->postJson("/api/pull-requests/{$id}/reviews/{$reviewId}/posts", ['kind' => 'review', 'event' => 'APPROVE'])->assertConflict();
+        $this->putJson("/api/pull-requests/{$id}/reviews/{$reviewId}", $this->reviewPayload())->assertOk();
+        $this->postJson("/api/pull-requests/{$otherId}/reviews/{$reviewId}/posts", ['kind' => 'review', 'event' => 'APPROVE'])->assertNotFound();
+        $this->postJson("/api/pull-requests/{$id}/reviews/{$reviewId}/posts", ['kind' => 'review'])->assertUnprocessable()->assertJsonValidationErrors('event');
+
+        Sanctum::actingAs($this->member('Eve Fremd'));
+        $this->postJson("/api/pull-requests/{$id}/reviews/{$reviewId}/posts", ['kind' => 'review', 'event' => 'APPROVE'])->assertNotFound();
+
+        $this->assertSame(0, PullRequestReview::findOrFail($reviewId)->posts()->count());
+    }
+
     public function test_review_states_report_my_review_per_pull_request(): void
     {
         $me = $this->member();

@@ -8,6 +8,7 @@ use App\Models\PullRequest;
 use App\Models\PullRequestApproval;
 use App\Models\PullRequestReview;
 use App\Models\ReviewFinding;
+use App\Models\ReviewPost;
 use App\Models\User;
 use App\Support\FindingSuggestions;
 use App\Support\GitHubLogin;
@@ -49,7 +50,7 @@ class PullRequestController extends Controller
         [$state, $role, $hidden] = $this->filters($request);
 
         $pullRequests = $this->listQuery($user, $role, $state, $hidden)
-            ->with(['author', 'latestReview.fixRequestedBy', 'runningReview.reviewer', 'approvals.user'])
+            ->with(['author', 'latestReview.fixRequestedBy', 'latestReview.posts.user', 'runningReview.reviewer', 'approvals.user'])
             ->withCount('reviews')
             ->latest('updated_at')
             ->limit(self::LIMIT)
@@ -371,12 +372,21 @@ class PullRequestController extends Controller
         }
 
         try {
-            $url = $poster->post($pullRequest, $review, $items, (string) ($data['body'] ?? ''), $user);
+            $posted = $poster->post($pullRequest, $review, $items, (string) ($data['body'] ?? ''), $user);
         } catch (RuntimeException $e) {
             throw ValidationException::withMessages(['body' => $e->getMessage()]);
         }
 
-        return back()->with('posted_review_url', $url);
+        $review->posts()->create([
+            ...$posted,
+            'user_id' => $user->id,
+            'source' => ReviewPost::SOURCE_PLANSTACK,
+            'kind' => ReviewPost::KIND_REVIEW,
+            'findings_posted' => count($items),
+            'posted_at' => now(),
+        ]);
+
+        return back()->with('posted_review_url', $posted['url']);
     }
 
     public function show(Request $request, PullRequest $pullRequest): InertiaResponse
@@ -384,7 +394,7 @@ class PullRequestController extends Controller
         $user = $request->user();
         abort_unless($pullRequest->organization_id === $user->organization_id, 404);
 
-        $pullRequest->load(['author', 'approvals.user', 'reviews' => fn ($q) => $q->latest('review_started_at')->latest('id'), 'reviews.reviewer', 'reviews.fixRequestedBy', 'reviews.findingItems']);
+        $pullRequest->load(['author', 'approvals.user', 'reviews' => fn ($q) => $q->latest('review_started_at')->latest('id'), 'reviews.reviewer', 'reviews.fixRequestedBy', 'reviews.findingItems', 'reviews.posts.user']);
 
         return Inertia::render('PullRequestShow', [
             'pullRequest' => [
@@ -546,6 +556,7 @@ class PullRequestController extends Controller
                 ->first(fn (PullRequestApproval $a) => $a->user_id === $user->id || strcasecmp($a->login, $login) === 0)
                 ?->state,
             'isAuthor' => $pr->author_id === $user->id || strcasecmp((string) $pr->author_login, $login) === 0,
+            'isReviewer' => $pr->relationLoaded('latestReview') && $pr->latestReview?->reviewer_id === $user->id,
         ];
     }
 

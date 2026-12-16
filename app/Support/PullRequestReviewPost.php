@@ -23,11 +23,11 @@ class PullRequestReviewPost
 
     /**
      * @param  list<array{finding: ReviewFinding, comment: string, option: ?array{letter: ?string, text: string}}>  $items
-     * @return string URL der Review auf GitHub
+     * @return array{url: string, github_id: ?int, event: string, commit_sha: ?string, inline_comments: int}
      *
      * @throws RuntimeException ohne Token oder wenn GitHub die Review ablehnt
      */
-    public function post(PullRequest $pr, PullRequestReview $review, array $items, string $general, User $user): string
+    public function post(PullRequest $pr, PullRequestReview $review, array $items, string $general, User $user): array
     {
         $token = config('planstack.github_token');
         if (empty($token)) {
@@ -79,7 +79,13 @@ class PullRequestReviewPost
 
             $response = $this->send($client, $path, $payload);
             if ($response->successful()) {
-                return (string) ($response->json('html_url') ?? "https://github.com/{$pr->repository}/pull/{$pr->pull_request_id}");
+                return [
+                    'url' => (string) ($response->json('html_url') ?? "https://github.com/{$pr->repository}/pull/{$pr->pull_request_id}"),
+                    'github_id' => is_numeric($response->json('id')) ? (int) $response->json('id') : null,
+                    'event' => $event,
+                    'commit_sha' => $response->json('commit_id') ?? ($withInline ? $review->commit_sha : $pr->last_commit),
+                    'inline_comments' => $withInline ? count($inline) : 0,
+                ];
             }
             $status = $response->status();
             if ($status !== 422) {

@@ -3,7 +3,7 @@ import { Head, Link, router, useForm } from '@inertiajs/react';
 import AppShell from '../AppShell.jsx';
 import PageBands from '../components/PageBands.jsx';
 import PullRequestTimeline from '../components/PullRequestTimeline.jsx';
-import { ApprovalPanel, StackedIcon, DecisionBadge, JiraTitle, LEVEL_TONE, Markdown, RunningBadge, ScoreBar, StateBadge, fixCommandHref, resolveCommandHref, convertCommandHref, skillUpdateCommandHref, JIRA_URL, formatDate, formatDuration, usePullRequestLiveReload } from '../components/PullRequestParts.jsx';
+import { ApprovalPanel, StackedIcon, DecisionBadge, PostedIcon, postedDetails, JiraTitle, LEVEL_TONE, Markdown, RunningBadge, ScoreBar, StateBadge, fixCommandHref, resolveCommandHref, convertCommandHref, skillUpdateCommandHref, JIRA_URL, formatDate, formatDuration, usePullRequestLiveReload } from '../components/PullRequestParts.jsx';
 
 // Detailseite eines Pull Requests: Kopf mit Status, aktuelles Review und Tabs
 // (Befunde, Analyse, Beschreibung, frühere Reviews). Markdown rendert der Server.
@@ -249,6 +249,23 @@ function ReviewMeta({ review, strings }) {
     );
 }
 
+// „Gepostet …“ mit Link auf GitHub; Details (Iteration, Commit, Wege) im Tooltip.
+function PostedInfo({ posts, strings }) {
+    if (!posts?.length) return null;
+    const post = posts[0];
+    const label = [
+        strings.posted_at.replace(':date', formatDate(post.postedAt)),
+        post.commitSha?.slice(0, 7),
+        posts.length > 1 && strings.posted_times.replace(':n', posts.length),
+    ].filter(Boolean).join(' · ');
+    const tone = post.stale ? 'text-amber-600 dark:text-amber-400' : 'text-gray-500 dark:text-gray-400';
+    const content = <><PostedIcon className="h-3.5 w-3.5" />{label}{post.stale && ` · ${strings.posted_stale}`}</>;
+    const className = `inline-flex items-center gap-1 text-xs ${tone}`;
+    return post.url
+        ? <a href={post.url} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} title={postedDetails(posts, strings)} className={`${className} hover:underline`}>{content}</a>
+        : <span title={postedDetails(posts, strings)} className={className}>{content}</span>;
+}
+
 function Verdict({ review, strings }) {
     return (
         <span className="inline-flex items-center gap-1.5">
@@ -327,6 +344,7 @@ function CurrentReview({ review, pr, strings }) {
                         <ReviewMeta review={review} strings={strings} />
                         {review.stale && <span className="text-xs text-amber-600 dark:text-amber-400">{strings.stale}</span>}
                         {review.convertedFrom && <span className="text-xs text-gray-500 dark:text-gray-400">{strings.converted_from.replace(':login', review.convertedFrom)}</span>}
+                        <PostedInfo posts={review.posts} strings={strings} />
                         <FixStatus fix={review.fix} pr={pr} strings={strings} />
                     </div>
                     <div className="space-y-1.5">
@@ -743,6 +761,7 @@ function EarlierReview({ review, pr, strings }) {
                 <span className="text-sm text-gray-500 dark:text-gray-400">
                     {[review.commitSha?.slice(0, 7), review.reviewer, formatDuration(review.startedAt, review.finishedAt) && `${strings.duration} ${formatDuration(review.startedAt, review.finishedAt)}`].filter(Boolean).join(' · ')}
                 </span>
+                <PostedInfo posts={review.posts} strings={strings} />
                 <span className="ml-auto text-sm font-medium text-gray-800 dark:text-gray-200">{(review.findings.length === 1 ? strings.earlier_count_one : strings.earlier_count).replace(':n', review.findings.length)}</span>
             </button>
             {open && (

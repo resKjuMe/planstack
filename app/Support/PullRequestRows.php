@@ -7,6 +7,7 @@ use App\Models\PullRequest;
 use App\Models\PullRequestApproval;
 use App\Models\PullRequestReview;
 use App\Models\ReviewFinding;
+use App\Models\ReviewPost;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Str;
 
@@ -126,6 +127,9 @@ class PullRequestRows
             'poDecisions' => $review->po_decisions_count
                 ?? ($review->relationLoaded('findingItems') ? $review->findingItems->where('requires_po_decision', true)->count() : 0),
             'reviewedAt' => ($review->review_finished_at ?? $review->review_started_at)?->toIso8601String(),
+            'posts' => $review->relationLoaded('posts')
+                ? $review->posts->map(fn (ReviewPost $post) => $post->toRow($review, $pr))->values()->all()
+                : [],
             // Seit dem Review gepusht: der geprüfte Stand ist nicht mehr der aktuelle.
             'stale' => $review->commit_sha !== null && $pr->last_commit !== null
                 && ! Str::startsWith($pr->last_commit, $review->commit_sha)

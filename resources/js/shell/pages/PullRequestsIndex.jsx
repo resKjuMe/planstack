@@ -5,7 +5,7 @@ import { useNow } from '../../board/useNow.js';
 import Flash from '../components/Flash.jsx';
 import StatusToast from '../components/StatusToast.jsx';
 import PageBands from '../components/PageBands.jsx';
-import { ApprovalChips, ColumnIcon, StackedIcon, DecisionIcon, FindingCounts, JiraTitle, jiraKeysOf, PoBadge, FixingDot, RunningDot, ScoreBar, StateBadge, formatDate, formatRelative, ReviewStartLink, resolveCommandHref, useJiraAssignees, useJiraEpics, useJiraSummaries, usePullRequestLiveReload } from '../components/PullRequestParts.jsx';
+import { ApprovalChips, ColumnIcon, StackedIcon, DecisionIcon, PostedMark, FindingCounts, JiraTitle, jiraKeysOf, PoBadge, FixingDot, RunningDot, ScoreBar, StateBadge, formatDate, formatRelative, ReviewStartLink, resolveCommandHref, useJiraAssignees, useJiraEpics, useJiraSummaries, usePullRequestLiveReload } from '../components/PullRequestParts.jsx';
 
 // Eigene Pull Requests aus ps-review. Filter (Status, Rolle) laufen über den
 // Server, Aufteilung und Sortierung clientseitig. Gruppen: laufende Reviews und Fixe, was
@@ -722,6 +722,7 @@ function Row({ pr, level, stack, canShare, focus, strings }) {
                     <td className={narrow}>
                         <span className="inline-flex items-center gap-1.5">
                             <DecisionIcon decision={review.decision} strings={strings} />
+                            <PostedMark posts={review.posts} strings={strings} />
                             <ReviewStartLink pr={pr} strings={strings} />
                         </span>
                     </td>
@@ -782,19 +783,31 @@ function focusTone(pr) {
     return review.decision === 'APPROVE' ? 'approve' : 'neutral';
 }
 
+// Fremder PR, von mir reviewt, aber die Review-Iteration steht nicht am PR.
+const unposted = (pr) => pr.state === 'OPEN' && !pr.mine.isAuthor && pr.mine.isReviewer
+    && pr.review?.status === 'finished' && pr.review.posts.length === 0;
+
 function FocusToggle({ pr, focus, strings }) {
+    const warn = unposted(pr);
+    const label = focus.on ? strings.focus_on : strings.focus_off;
     return (
         <button
             type="button"
             onClick={focus.toggle}
-            title={focus.on ? strings.focus_on : strings.focus_off}
-            aria-label={focus.on ? strings.focus_on : strings.focus_off}
+            title={warn ? `${label}\n${strings.not_posted}` : label}
+            aria-label={warn ? `${label} – ${strings.not_posted}` : label}
             aria-pressed={focus.on}
-            className={`shrink-0 inline-flex h-5 w-5 items-center justify-center rounded ${focus.on
+            className={`relative shrink-0 inline-flex h-5 w-5 items-center justify-center rounded ${warn ? 'ring-2 ring-amber-400' : ''} ${focus.on
                 ? FOCUS_TONE[focusTone(pr)]
                 : 'text-gray-300 hover:text-gray-500 dark:text-gray-600 dark:hover:text-gray-400'}`}
         >
             <FocusIcon filled={focus.on} className="h-4 w-4" />
+            {warn && (
+                <span className="pointer-events-none absolute -bottom-1 -right-1 h-2.5 w-2.5" aria-hidden="true">
+                    <span className="absolute inset-0 animate-ping rounded-full bg-amber-500 opacity-75" />
+                    <span className="absolute inset-0 rounded-full bg-amber-500" />
+                </span>
+            )}
         </button>
     );
 }
