@@ -48,6 +48,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('pull-requests/review-states', [PullRequestController::class, 'reviewStates']);
     Route::post('pull-requests/{pullRequest}/reviews', [PullRequestController::class, 'startReview']);
     Route::put('pull-requests/{pullRequest}/reviews/{review}', [PullRequestController::class, 'finishReview']);
+    // Review-Iteration am PR gepostet (Skill-Schritt 8).
+    Route::post('pull-requests/{pullRequest}/reviews/{review}/posts', [PullRequestController::class, 'recordPost']);
     // Fix-Lauf aus dem Dialog der Detailseite: abholen (startet ihn) und abschließen.
     Route::post('pull-requests/{pullRequest}/fix/claim', [PullRequestController::class, 'claimFix']);
     Route::put('pull-requests/{pullRequest}/reviews/{review}/fix', [PullRequestController::class, 'finishFix']);

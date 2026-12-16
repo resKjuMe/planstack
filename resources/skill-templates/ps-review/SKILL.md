@@ -1,7 +1,7 @@
 ---
 name: ps-review
 description: Code-Review eines GitHub-PR mit Ablage in Planstack — reviewt den PR (inklusive Prüfung der Code-Kommentare auf Richtigkeit, Mehrwert und Knappheit sowie der Kundensicht im PR-Body auf Verständlichkeit nach den Regeln des kundensicht-Skills), bewertet Kritikalität, KI-Prüfbarkeit und PO-Sichtung, sendet PR-Daten und Review samt Findings an die Planstack-API (sichtbar unter planstack.eskju.net/pull-requests), gibt die Review im Chat aus und schließt mit Findings-/Kritisch-/Wichtig-/Hinweis-/Empfehlung-Zeilen ab. Am PR wird nur nach ausdrücklicher Rückfrage gepostet. Mit „fix“ setzt er die in Planstack je Befund getroffenen Entscheidungen um, hält sie im PR-Body fest, pusht und reviewt neu; mit „resolve“ löst er den Merge-Konflikt, fixt rote CI und offene (Review-)Kommentare, pusht und reviewt neu; mit „convert“ übernimmt er die Changes-Requested-Review eines Kollegen als ps-review mit Befunden, beantwortet deren Kommentare und löst die Threads auf; mit „create“ setzt er ein Jira-Ticket oder eine beschriebene Aufgabe als neuen PR um, füllt die Kundensicht, reviewt ihn und bringt die CI auf grün. Nutze diesen Skill bei „ps-review 1234", „review PR 1234 nach Planstack", „/ps-review", „/ps-review fix 1234", „/ps-review resolve 1234", „/ps-review convert 1234 --from <login>", „/ps-review create MN-1234".
-version: 1.5.1
+version: 1.5.2
 argument-hint: "[fix|resolve|convert|create] [<pr-nummer|pr-url|branch|jira-key|beschreibung>] [--from <login>] [--lenient|--strict] [--relaxed|--meticulous] [--post|--comment|--no-post]"
 ---
 
@@ -14,7 +14,7 @@ Ein vollständiges Code-Review; das Ergebnis landet **nicht** als Datei, sondern
 ## Harte Regeln (nicht verhandelbar)
 
 1. **Nichts am PR posten, bevor der Nutzer zugestimmt hat.** Während des Reviews sind nur lesende `gh`-Aufrufe erlaubt (`gh pr view`, `gh pr diff`, `gh pr checks`, `gh api` mit `GET`). Geschrieben wird am PR erst in Schritt 8 — nach expliziter Zustimmung, und nur das, was der Nutzer in Schritt 7 ausgewählt hat. Ohne Antwort wird nichts gepostet; Schweigen ist kein Ja. Ausnahme: offene Review-Threads, die das Review als Befund übernimmt, werden nach dem Abschluss in Planstack beantwortet und aufgelöst (Schritt 5a) — in jedem Modus, der ein Review abschließt, ohne Rückfrage. Weitere Ausnahme: im Übernahme-Modus (`/ps-review convert`) ist der Klick auf den Button die Zustimmung zu den Antworten und dem Auflösen der übernommenen Threads (C4), im Fix-Modus einer übernommenen Review die Zustimmung zum Dismissen der ursprünglichen Review (F4).
-2. **Planstack nur über drei Aufrufe**: `PUT /api/pull-requests` und `POST /api/pull-requests/{id}/reviews` (Start) in Schritt 1, `PUT /api/pull-requests/{id}/reviews/{review}` (Abschluss) in Schritt 5. Im Fix-Modus kommen `POST /api/pull-requests/{id}/fix/claim` und `PUT /api/pull-requests/{id}/reviews/{review}/fix` dazu. Keine Board-Aufrufe (`review-claim`, `review-next`, Events) — dieser Skill kennt kein Board.
+2. **Planstack nur über drei Aufrufe**: `PUT /api/pull-requests` und `POST /api/pull-requests/{id}/reviews` (Start) in Schritt 1, `PUT /api/pull-requests/{id}/reviews/{review}` (Abschluss) in Schritt 5. Im Fix-Modus kommen `POST /api/pull-requests/{id}/fix/claim` und `PUT /api/pull-requests/{id}/reviews/{review}/fix` dazu, nach jedem Posten in Schritt 8 `POST /api/pull-requests/{id}/reviews/{review}/posts`. Keine Board-Aufrufe (`review-claim`, `review-next`, Events) — dieser Skill kennt kein Board.
 3. **Keine lokale Report-Datei.** Die Payload-Dateien für `curl` liegen nur temporär (Scratchpad bzw. `mktemp -d`) und werden nach dem Senden gelöscht. Schlägt die API fehl, wird das gemeldet — nicht als Datei abgelegt.
 4. **Nichts am Code ändern.** Das Review ist rein lesend: keine Edits, keine Commits, kein Push, kein Checkout, der lokale Änderungen gefährdet. Ausnahmen: der Nutzer wählt in Schritt 7 „Fixe Findings im gleichen PR“ — dann gilt Schritt 9; oder der Aufruf ist `/ps-review fix`, `/ps-review resolve` bzw. `/ps-review create` — dann gilt der Fix-, Konflikt- bzw. Erstell-Modus. Der Übernahme-Modus (`/ps-review convert`) ändert keinen Code.
 5. **Das Review wird immer abgeschlossen** — auch bei `APPROVE` ohne einen einzigen Befund. Ein gestartetes, nie abgeschlossenes Review zeigt Planstack zwei Stunden lang als laufend, danach als abgebrochen.
@@ -582,6 +582,18 @@ Danach eine Zeile mit der URL der Review und der Zahl der Inline-Kommentare:
 
 ```
 Gepostet: https://github.com/<repo>/pull/9050#pullrequestreview-… — 7 inline, REQUEST_CHANGES
+```
+
+#### In Planstack vermerken
+
+Jedes erfolgreiche Posten wird an der Review-Iteration aus Schritt 1 (`REVIEWID`) vermerkt — mit dem Commit, auf dem GitHub die Review tatsächlich abgelegt hat. So sieht Planstack je Iteration, ob, wie und auf welchem Stand sie am PR steht. Nur nach Erfolg, einmal je Posten; scheitert der Aufruf, den Fehler im Chat nennen (das Posten selbst bleibt gültig).
+
+```bash
+# GitHub-Review: aus der Antwort von gh api …/reviews id, html_url, commit_id
+curl -s -w '\n%{http_code}\n' -X POST "$BASE/pull-requests/$PRID/reviews/$REVIEWID/posts" "${AUTH[@]}" \
+  --data-binary '{"kind":"review","event":"<APPROVE|REQUEST_CHANGES|COMMENT, wie gesendet>","github_id":<id>,"url":"<html_url>","commit_sha":"<commit_id>","inline_comments":<Zahl in comments[]>,"findings_posted":<Zahl geposteter Befunde>}'
+# „Nur Zusammenfassung“ (gh pr comment): kind comment, ohne event; github_id aus …#issuecomment-<id>, commit_sha = Head-SHA aus Schritt 1
+# 201
 ```
 
 ### 9. Findings fixen (nur nach Auswahl in Schritt 7)

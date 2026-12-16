@@ -102,6 +102,12 @@ class PullRequestReview extends Model
         return $this->hasMany(ReviewFinding::class);
     }
 
+    /** Am PR gepostete Stände dieser Iteration, neueste zuerst. */
+    public function posts(): HasMany
+    {
+        return $this->hasMany(ReviewPost::class)->latest('posted_at')->latest('id');
+    }
+
     public function scopeFinished(Builder $query): void
     {
         $query->whereNotNull('review_finished_at');

@@ -916,7 +916,7 @@ class PullRequestPagesTest extends TestCase
     public function test_posting_findings_sends_a_review_requesting_changes(): void
     {
         config(['planstack.github_token' => 'test-token', 'planstack.github_api' => 'https://api.github.com']);
-        Http::fake(['api.github.com/repos/clockodo-intern/main/pulls/31/reviews' => Http::response(['html_url' => 'https://github.com/clockodo-intern/main/pull/31#pullrequestreview-1'])]);
+        Http::fake(['api.github.com/repos/clockodo-intern/main/pulls/31/reviews' => Http::response(['id' => 77, 'commit_id' => 'aaa', 'html_url' => 'https://github.com/clockodo-intern/main/pull/31#pullrequestreview-1'])]);
         $me = $this->member('Ich Selbst');
         [$pullRequest, $review, $nit, $rule] = $this->reviewToPost($me);
 
@@ -944,6 +944,33 @@ class PullRequestPagesTest extends TestCase
             && str_contains($request['body'], "<details><summary>Befund aus dem Review</summary>\n\nRegel fehlt.\n\n</details>")
             && ! str_contains($request['body'], 'Nit')
             && str_ends_with($request['body'], '— Ich Selbst'));
+
+        $post = $review->posts()->sole();
+        $this->assertSame(['planstack', 'review', 'REQUEST_CHANGES', 77, 'aaa', 0, 1, $me->id], [
+            $post->source, $post->kind, $post->event, $post->github_id, $post->commit_sha, $post->inline_comments, $post->findings_posted, $post->user_id,
+        ]);
+    }
+
+    public function test_the_posted_iteration_is_shown_with_review_and_commit(): void
+    {
+        $me = $this->member('Ich Selbst');
+        [$pullRequest, $review] = $this->reviewWithPoFinding($me, ['last_commit' => 'bbb']);
+        $review->posts()->create([
+            'user_id' => $me->id, 'source' => 'skill', 'kind' => 'review', 'event' => 'REQUEST_CHANGES',
+            'url' => 'https://github.com/x', 'commit_sha' => 'aaa', 'inline_comments' => 2, 'posted_at' => now(),
+        ]);
+
+        $this->actingAs($me)->get(route('pull-requests.show', $pullRequest))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('reviews.0.posts.0.reviewId', $review->id)
+                ->where('reviews.0.posts.0.reviewCommitSha', 'aaa')
+                ->where('reviews.0.posts.0.commitSha', 'aaa')
+                ->where('reviews.0.posts.0.otherCommit', false)
+                ->where('reviews.0.posts.0.stale', true)
+                ->where('reviews.0.posts.0.by', 'Ich Selbst')
+                ->where('reviews.0.posts.0.inlineComments', 2));
+        $this->actingAs($me)->get(route('pull-requests.index', ['role' => 'reviewed']))
+            ->assertInertia(fn (Assert $page) => $page->where('pullRequests.0.review.posts.0.source', 'skill')->where('pullRequests.0.mine.isReviewer', true));
     }
 
     public function test_findings_with_a_line_are_posted_on_the_code_and_fall_back_to_the_body(): void
@@ -974,6 +1001,8 @@ class PullRequestPagesTest extends TestCase
         $this->assertArrayNotHasKey('comments', $sent[1]->data());
         $this->assertStringContainsString("`app/Foo.php:12`\n\nZu Nit", $sent[1]['body']);
         $this->assertSame('COMMENT', $sent[2]['event']);
+        $post = $review->posts()->sole();
+        $this->assertSame(['COMMENT', 0, 'aaa'], [$post->event, $post->inline_comments, $post->commit_sha]);
     }
 
     public function test_a_finding_can_be_posted_without_a_comment(): void

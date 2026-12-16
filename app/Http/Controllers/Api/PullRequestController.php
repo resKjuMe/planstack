@@ -10,6 +10,7 @@ use App\Enums\ReviewRecommendation;
 use App\Models\PullRequest;
 use App\Models\PullRequestReview;
 use App\Models\ReviewFinding;
+use App\Models\ReviewPost;
 use App\Support\PullRequestApprovals;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -184,6 +185,42 @@ class PullRequestController extends ApiController
         });
 
         return response()->json(['data' => $this->reviewPayload($review, $pullRequest)]);
+    }
+
+    /**
+     * POST /api/pull-requests/{pullRequest}/reviews/{review}/posts — vermerkt, dass
+     * diese Review-Iteration am PR gepostet wurde (GitHub-Review oder Kommentar).
+     */
+    public function recordPost(Request $request, PullRequest $pullRequest, PullRequestReview $review): JsonResponse
+    {
+        abort_unless($pullRequest->organization_id === $this->organizationId($request), 404);
+        abort_unless($review->pull_request_id === $pullRequest->id, 404);
+
+        if (! $review->isFinished()) {
+            return response()->json(['message' => 'Das Review ist noch nicht abgeschlossen.'], 409);
+        }
+
+        $data = $request->validate([
+            'kind' => ['required', Rule::in([ReviewPost::KIND_REVIEW, ReviewPost::KIND_COMMENT])],
+            'event' => ['nullable', 'required_if:kind,'.ReviewPost::KIND_REVIEW, Rule::in(ReviewPost::EVENTS)],
+            'github_id' => ['nullable', 'integer', 'min:1'],
+            'url' => ['nullable', 'url', 'max:500'],
+            'commit_sha' => ['nullable', 'string', 'max:40'],
+            'inline_comments' => ['sometimes', 'integer', 'between:0,65535'],
+            'findings_posted' => ['nullable', 'integer', 'between:0,65535'],
+            'posted_at' => ['nullable', 'date'],
+        ]);
+
+        $post = $review->posts()->create([
+            ...$data,
+            'event' => $data['kind'] === ReviewPost::KIND_COMMENT ? null : $data['event'],
+            'inline_comments' => $data['kind'] === ReviewPost::KIND_COMMENT ? 0 : ($data['inline_comments'] ?? 0),
+            'user_id' => $request->user()->id,
+            'source' => ReviewPost::SOURCE_SKILL,
+            'posted_at' => $data['posted_at'] ?? now(),
+        ]);
+
+        return response()->json(['data' => $post->toRow($review, $pullRequest)], 201);
     }
 
     /**

@@ -48,6 +48,44 @@ export function DecisionBadge({ decision, strings }) {
     );
 }
 
+// Am PR gepostete Stände einer Review-Iteration (neueste zuerst): Kontext für den Tooltip.
+export function postedDetails(posts, strings) {
+    const post = posts[0];
+    const sha = (value) => value?.slice(0, 7);
+    return [
+        strings.posted_at.replace(':date', formatDate(post.postedAt)) + (post.by ? ` · ${post.by}` : ''),
+        [
+            strings[`posted_source_${post.source}`],
+            post.kind === 'comment' ? strings.posted_kind_comment : strings[`posted_event_${post.event}`],
+            post.inlineComments > 0 && strings.posted_inline.replace(':n', post.inlineComments),
+        ].filter(Boolean).join(' · '),
+        strings.posted_iteration.replace(':id', post.reviewId).replace(':sha', sha(post.reviewCommitSha) ?? '—'),
+        post.otherCommit && strings.posted_other_commit.replace(':sha', sha(post.commitSha)),
+        post.stale && strings.posted_stale,
+        posts.length > 1 && strings.posted_times.replace(':n', posts.length),
+    ].filter(Boolean).join('\n');
+}
+
+export function PostedIcon({ className = 'h-3.5 w-3.5' }) {
+    return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+            <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" />
+        </svg>
+    );
+}
+
+// Markierung „am PR gepostet“; amber, wenn seitdem gepusht wurde.
+export function PostedMark({ posts, strings }) {
+    if (!posts?.length) return null;
+    const post = posts[0];
+    const tone = post.stale ? 'text-amber-500 hover:text-amber-600 dark:text-amber-400' : 'text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300';
+    const icon = <PostedIcon />;
+    const title = postedDetails(posts, strings);
+    return post.url
+        ? <a href={post.url} target="_blank" rel="noopener noreferrer" title={title} aria-label={strings.posted} className={`inline-flex ${tone}`}>{icon}</a>
+        : <span title={title} aria-label={strings.posted} className={`inline-flex ${tone}`}>{icon}</span>;
+}
+
 // Gestapelter PR (Ziel ist nicht main); dasselbe Icon wie der Stacked-Marker im Board.
 export function StackedIcon({ pr, strings, className = 'h-3.5 w-3.5' }) {
     if (pr.targetBranch === 'main') return null;
