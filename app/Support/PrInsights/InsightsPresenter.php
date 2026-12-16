@@ -4,6 +4,7 @@ namespace App\Support\PrInsights;
 
 use App\Models\PrInsightPullRequest;
 use App\Models\PrInsightReview;
+use App\Support\GitHubLogin;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 
@@ -531,9 +532,7 @@ class InsightsPresenter
     /** vorname-nachname_clockodo → Vorname Nachname */
     private function displayName(string $login): string
     {
-        $base = preg_replace('/_[a-z0-9]+$/i', '', $login) ?? $login;
-
-        return ucwords(str_replace('-', ' ', $base));
+        return GitHubLogin::displayName($login);
     }
 
     /**
