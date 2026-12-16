@@ -766,8 +766,9 @@ function StackToggle({ stack, strings }) {
 }
 
 // Manuell geprüft: grau = offen, grün = auf aktuellem Commit, gelb = seitdem neue Commits.
-// Ampel für markierte PRs: blockiert → rot, aktuelles Review mit Befunden → blau,
-// ohne Befunde und Approve empfohlen → grün, sonst neutral.
+// Ampel für markierte PRs. Eigene: blockiert → rot, aktuelles Review mit
+// Befunden → blau, ohne Befunde und Approve empfohlen → grün.
+// Fremde: mein aktuelles Review gepostet → grün, nur reviewt → blau.
 const FOCUS_TONE = {
     blocked: 'bg-red-100 text-red-600 dark:bg-red-900/50 dark:text-red-300',
     findings: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300',
@@ -776,9 +777,14 @@ const FOCUS_TONE = {
 };
 
 function focusTone(pr) {
-    if (pr.state === 'OPEN' && (pr.conflicting || pr.ciState === 'failed' || pr.approvals.changesRequested > 0)) return 'blocked';
     const review = pr.review;
-    if (!review || review.status !== 'finished' || review.stale) return 'neutral';
+    const current = review && review.status === 'finished' && !review.stale;
+    if (!pr.mine.isAuthor) {
+        if (!current || pr.running || !pr.mine.isReviewer) return 'neutral';
+        return review.posts.length > 0 ? 'approve' : 'findings';
+    }
+    if (pr.state === 'OPEN' && (pr.conflicting || pr.ciState === 'failed' || pr.approvals.changesRequested > 0)) return 'blocked';
+    if (!current) return 'neutral';
     if (review.findings > 0) return 'findings';
     return review.decision === 'APPROVE' ? 'approve' : 'neutral';
 }

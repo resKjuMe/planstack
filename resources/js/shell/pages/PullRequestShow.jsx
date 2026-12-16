@@ -498,11 +498,16 @@ function FindingsTab({ review, pr, postedReviewUrl, strings }) {
                     <button type="button" onClick={toggleAll} className="min-h-9 rounded-md border border-gray-300 bg-white px-3.5 text-sm font-semibold text-gray-800 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700">
                         {allOpen ? strings.collapse_all : strings.expand_all}
                     </button>
-                    {review.postUrl && (
+                    {review.postUrl && (review.posts.length > 0 ? (
+                        <button type="button" onClick={() => setPosting(true)} title={`${postedDetails(review.posts, strings)}\n\n${strings.post_again_hint}`} className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-green-300 bg-green-50 px-3.5 text-sm font-semibold text-green-800 hover:bg-green-100 dark:border-green-800 dark:bg-green-900/30 dark:text-green-300 dark:hover:bg-green-900/50">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden="true"><path d="M5 12l5 5L20 7" /></svg>
+                            {strings.posted_button}
+                        </button>
+                    ) : (
                         <button type="button" onClick={() => setPosting(true)} title={strings.post_hint} className="min-h-9 rounded-md border border-gray-300 bg-white px-3.5 text-sm font-semibold text-gray-800 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700">
                             {strings.post}
                         </button>
-                    )}
+                    ))}
                     {review.fixUrl && (
                         <button type="button" onClick={() => setFixing(true)} title={strings.fix_hint} className="min-h-9 rounded-md bg-indigo-600 px-3.5 text-sm font-semibold text-white hover:bg-indigo-500">
                             {strings.fix}
@@ -1315,6 +1320,12 @@ function PostDialog({ review, strings, onClose }) {
             <div role="dialog" aria-modal="true" aria-labelledby="post-dialog-title" className="relative flex h-full max-h-[1100px] w-full max-w-[1280px] flex-col rounded-lg bg-white dark:bg-gray-800 shadow-xl">
                 <header className="border-b border-gray-100 dark:border-gray-700 px-6 py-4">
                     <h2 id="post-dialog-title" className="text-lg font-medium text-gray-900 dark:text-gray-100">{strings.post_title}</h2>
+                    {review.posts.length > 0 && (
+                        <p role="alert" className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-900/30 dark:text-amber-200">
+                            {strings.post_again_warning.replace(':date', formatDate(review.posts[0].postedAt))}{' '}
+                            {review.posts[0].url && <a href={review.posts[0].url} target="_blank" rel="noopener noreferrer" className="font-semibold underline">{strings.post_open}</a>}
+                        </p>
+                    )}
                     <ol className="mt-3 flex gap-1" aria-hidden="true">
                         {[...findings, null].map((f, i) => (
                             <li key={f?.id ?? 'overview'}>
