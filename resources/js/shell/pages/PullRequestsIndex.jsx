@@ -668,7 +668,7 @@ function Row({ pr, level, stack, canShare, focus, strings }) {
                 <div className="flex items-start gap-2 min-w-0">
                     <div className="flex h-5 shrink-0 items-center gap-2">
                         {stack && <StackToggle stack={stack} strings={strings} />}
-                        <FocusToggle focus={focus} strings={strings} />
+                        <FocusToggle pr={pr} focus={focus} strings={strings} />
                         {canShare && <ShareToggle pr={pr} strings={strings} />}
                         <a href={pr.githubUrl} target="_blank" rel="noreferrer" className="shrink-0 font-mono text-xs text-gray-500 dark:text-gray-400 hover:underline" title={`${pr.repository}#${pr.number}`}>{pr.number}</a>
                         <StackedIcon pr={pr} strings={strings} />
@@ -765,7 +765,24 @@ function StackToggle({ stack, strings }) {
 }
 
 // Manuell geprüft: grau = offen, grün = auf aktuellem Commit, gelb = seitdem neue Commits.
-function FocusToggle({ focus, strings }) {
+// Ampel für markierte PRs: blockiert → rot, aktuelles Review mit Befunden → blau,
+// ohne Befunde und Approve empfohlen → grün, sonst neutral.
+const FOCUS_TONE = {
+    blocked: 'bg-red-100 text-red-600 dark:bg-red-900/50 dark:text-red-300',
+    findings: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300',
+    approve: 'bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-300',
+    neutral: 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300',
+};
+
+function focusTone(pr) {
+    if (pr.state === 'OPEN' && (pr.conflicting || pr.ciState === 'failed' || pr.approvals.changesRequested > 0)) return 'blocked';
+    const review = pr.review;
+    if (!review || review.status !== 'finished' || review.stale) return 'neutral';
+    if (review.findings > 0) return 'findings';
+    return review.decision === 'APPROVE' ? 'approve' : 'neutral';
+}
+
+function FocusToggle({ pr, focus, strings }) {
     return (
         <button
             type="button"
@@ -774,7 +791,7 @@ function FocusToggle({ focus, strings }) {
             aria-label={focus.on ? strings.focus_on : strings.focus_off}
             aria-pressed={focus.on}
             className={`shrink-0 inline-flex h-5 w-5 items-center justify-center rounded ${focus.on
-                ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300'
+                ? FOCUS_TONE[focusTone(pr)]
                 : 'text-gray-300 hover:text-gray-500 dark:text-gray-600 dark:hover:text-gray-400'}`}
         >
             <FocusIcon filled={focus.on} className="h-4 w-4" />
