@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Planstack-Jira-Status
 // @namespace    https://planstack.eskju.net/
-// @version      2026-12-16.1
-// @description  Färbt die Jira-Pills in Planstack-PR-Titeln nach dem Ticket-Status (grau To Do, blau in Arbeit, violett In Review und approved, indigo Product-Review, grün erledigt) und liefert das Epic je Ticket für die Epic-Filter der PR-Liste. Abruf über die eingeloggte Jira-Session, kein Token nötig.
+// @version      2026-12-16.3
+// @description  Färbt die Jira-Pills in Planstack-PR-Titeln nach dem Ticket-Status (grau To Do, blau in Arbeit, violett In Review und approved, indigo Product-Review, grün erledigt) und liefert Titel, Epic und Assignee je Ticket für Jira-Titel und Filter der PR-Liste. Abruf über die eingeloggte Jira-Session, kein Token nötig.
 // @author       Christian Mietze <christian.mietze@clockodo.com>
 // @match        https://planstack.eskju.net/*
 // @icon         https://planstack.eskju.net/favicon.svg
@@ -27,12 +27,14 @@
     const NAME_TONES = { 'product-review': 'po', 'in review': 'review', approved: 'review' };
     const CATEGORY_TONES = { new: 'new', indeterminate: 'progress', done: 'done' };
 
-    // Epics für die Filter-Chips der PR-Liste: Antwort als JSON-String, damit
-    // das Event die Sandbox des Userscripts verlassen kann.
+    // Epics, Titel und Assignees für die PR-Liste: Antwort als JSON-String, damit das
+    // Event die Sandbox des Userscripts verlassen kann.
     const EPICS_EVENT = 'planstack:jira-epics';
+    const SUMMARIES_EVENT = 'planstack:jira-summaries';
+    const ASSIGNEES_EVENT = 'planstack:jira-assignees';
     const EPICS_REQUEST = 'planstack:jira-epics-request';
 
-    const cache = new Map(); // 'MN-1234' -> { tone, name, epic: {key, name}|null|undefined, ts }
+    const cache = new Map(); // 'MN-1234' -> { tone, name, summary, assignee, epic: {key, name}|null|undefined, ts }
     const inFlight = new Set();
     let timer = null;
 
@@ -65,6 +67,8 @@
         cache.set(issue.key, {
             tone: NAME_TONES[name.trim().toLowerCase()] || CATEGORY_TONES[st.statusCategory && st.statusCategory.key] || 'new',
             name: name || 'Status unbekannt',
+            summary: fields.summary || '',
+            assignee: (fields.assignee && fields.assignee.displayName) || null,
             epic: epicOf(issue),
             ts: Date.now(),
         });
@@ -98,7 +102,7 @@
     function fetchBatch(keys) {
         keys.forEach(function (k) { inFlight.add(k); });
         const stories = new Map(); // Story-Key -> Unteraufgaben
-        search(keys, 'status,summary,issuetype,parent', function (issues) {
+        search(keys, 'status,summary,assignee,issuetype,parent', function (issues) {
             issues.forEach(function (issue) {
                 store(issue);
                 const parent = issue.fields && issue.fields.parent;
@@ -130,8 +134,16 @@
 
     function emitEpics() {
         const epics = {};
-        cache.forEach(function (entry, key) { epics[key] = entry.epic; });
+        const summaries = {};
+        const assignees = {};
+        cache.forEach(function (entry, key) {
+            epics[key] = entry.epic;
+            summaries[key] = entry.summary;
+            assignees[key] = entry.assignee;
+        });
         document.dispatchEvent(new CustomEvent(EPICS_EVENT, { detail: JSON.stringify(epics) }));
+        document.dispatchEvent(new CustomEvent(SUMMARIES_EVENT, { detail: JSON.stringify(summaries) }));
+        document.dispatchEvent(new CustomEvent(ASSIGNEES_EVENT, { detail: JSON.stringify(assignees) }));
     }
 
     function scan() {

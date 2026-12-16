@@ -185,29 +185,35 @@ export function jiraKeysOf(pr) {
     return [...new Set(keys)];
 }
 
-/**
- * Epic je Jira-Key ({key, name} oder null), geliefert vom Userscript
- * planstack-jira-status. Ohne Userscript bleibt die Map leer.
- */
-export function useJiraEpics() {
-    const [epics, setEpics] = useState({});
+// Map je Jira-Key aus dem Userscript planstack-jira-status; ohne Userscript leer.
+function useJiraMap(eventName) {
+    const [map, setMap] = useState({});
     const last = useRef('');
     useEffect(() => {
-        const onEpics = (event) => {
+        const onData = (event) => {
             if (typeof event.detail !== 'string' || event.detail === last.current) return;
             try {
-                setEpics(JSON.parse(event.detail));
+                setMap(JSON.parse(event.detail));
                 last.current = event.detail;
             } catch {
                 /* fremdes Event */
             }
         };
-        document.addEventListener('planstack:jira-epics', onEpics);
+        document.addEventListener(eventName, onData);
         document.dispatchEvent(new CustomEvent('planstack:jira-epics-request'));
-        return () => document.removeEventListener('planstack:jira-epics', onEpics);
-    }, []);
-    return epics;
+        return () => document.removeEventListener(eventName, onData);
+    }, [eventName]);
+    return map;
 }
+
+/** Epic je Jira-Key: {key, name} oder null. */
+export const useJiraEpics = () => useJiraMap('planstack:jira-epics');
+
+/** Ticket-Titel je Jira-Key. */
+export const useJiraSummaries = () => useJiraMap('planstack:jira-summaries');
+
+/** Name des Assignees je Jira-Key oder null. */
+export const useJiraAssignees = () => useJiraMap('planstack:jira-assignees');
 
 // Planstack-Task aus dem Titelanfang „<PROJEKT>-<TASK>: …“ (vom Server aufgelöst).
 function TaskPill({ task }) {
