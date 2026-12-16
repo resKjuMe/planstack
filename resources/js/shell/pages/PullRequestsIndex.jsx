@@ -5,7 +5,7 @@ import { useNow } from '../../board/useNow.js';
 import Flash from '../components/Flash.jsx';
 import StatusToast from '../components/StatusToast.jsx';
 import PageBands from '../components/PageBands.jsx';
-import { ApprovalChips, ColumnIcon, StackedIcon, DecisionIcon, FindingCounts, JiraTitle, jiraKeysOf, PoBadge, FixingDot, RunningDot, ScoreBar, StateBadge, formatDate, formatRelative, ReviewStartLink, resolveCommandHref, useJiraEpics, usePullRequestLiveReload } from '../components/PullRequestParts.jsx';
+import { ApprovalChips, ColumnIcon, StackedIcon, DecisionIcon, FindingCounts, JiraTitle, jiraKeysOf, PoBadge, FixingDot, RunningDot, ScoreBar, StateBadge, formatDate, formatRelative, ReviewStartLink, resolveCommandHref, useJiraAssignees, useJiraEpics, useJiraSummaries, usePullRequestLiveReload } from '../components/PullRequestParts.jsx';
 
 // Eigene Pull Requests aus ps-review. Filter (Status, Rolle) laufen über den
 // Server, Aufteilung und Sortierung clientseitig. Gruppen: laufende Reviews und Fixe, was
@@ -14,10 +14,10 @@ import { ApprovalChips, ColumnIcon, StackedIcon, DecisionIcon, FindingCounts, Ji
 // am Nutzer gespeichert. Default ist der Titel; gestapelte PRs hängen dann
 // eingerückt unter ihrem Parent und sind einklappbar.
 
-const byTitle = (a, b) => (a.title ?? '').localeCompare(b.title ?? '', undefined, { numeric: true, sensitivity: 'base' });
+const byTitle = (a, b) => (a.displayTitle ?? '').localeCompare(b.displayTitle ?? '', undefined, { numeric: true, sensitivity: 'base' });
 
 const SORTS = {
-    title: (pr) => (pr.title ?? '').toLowerCase(),
+    title: (pr) => (pr.displayTitle ?? '').toLowerCase(),
     author: (pr) => (pr.author ?? '').toLowerCase(),
     size: (pr) => pr.additions + pr.deletions,
     // Offene Freigaben zuerst (aufsteigend): vollständig ans Ende, dann nach Zahl.
@@ -116,39 +116,101 @@ function useStoredSet(storageKey) {
     return [items, toggle, () => setItems(new Set())];
 }
 
-const NO_EPIC = '__none';
+const NO_VALUE = '__none';
+const JIRA_TITLES_KEY = 'pull-requests:jira-titles';
 
-// Epic-Chips der aktuellen Liste (Epics vom Userscript planstack-jira-status).
-// Mehrere gewählte Epics verknüpft ODER; gewählte, die in der Liste nicht
-// vorkommen, filtern nicht.
-function useEpicFilter(pullRequests) {
-    const jiraEpics = useJiraEpics();
-    const [selected, toggle, clear] = useStoredSet('pull-requests:epics');
-    const prEpics = useMemo(() => new Map(pullRequests.map((pr) => {
-        const epics = jiraKeysOf(pr).map((key) => jiraEpics[key]).filter(Boolean);
-        return [pr.id, [...new Map(epics.map((epic) => [epic.key, epic])).values()]];
-    })), [pullRequests, jiraEpics]);
-    const chips = useMemo(() => {
-        const byKey = new Map();
-        let none = 0;
-        prEpics.forEach((epics) => {
-            if (epics.length === 0) none++;
-            epics.forEach((epic) => {
-                const chip = byKey.get(epic.key) ?? { key: epic.key, name: epic.name, count: 0 };
-                chip.count++;
-                byKey.set(epic.key, chip);
-            });
-        });
-        if (byKey.size === 0) return [];
-        const sorted = [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
-        return none > 0 ? [...sorted, { key: NO_EPIC, name: null, count: none }] : sorted;
-    }, [prEpics]);
-    const active = new Set(chips.filter((chip) => selected.has(chip.key)).map((chip) => chip.key));
-    const visible = active.size === 0 ? pullRequests : pullRequests.filter((pr) => {
-        const epics = prEpics.get(pr.id);
-        return epics.length === 0 ? active.has(NO_EPIC) : epics.some((epic) => active.has(epic.key));
+// Titel aus dem ersten Jira-Ticket mit bekanntem Titel; der Planstack-Task
+// bleibt vorn, damit JiraTitle seine Pill rendert. Sonst der PR-Titel.
+function jiraTitleOf(pr, summaries) {
+    const key = jiraKeysOf(pr).find((k) => summaries[k]);
+    if (!key) return null;
+    const task = pr.task && (pr.title ?? '').trimStart().startsWith(pr.task.key) ? `${pr.task.key} ` : '';
+    return `${task}${key} ${summaries[key]}`;
+}
+
+// PR- oder Jira-Titel anzeigen, je Browser gemerkt.
+function useJiraTitles(pullRequests) {
+    const summaries = useJiraSummaries();
+    const [enabled, setEnabled] = useState(() => {
+        try {
+            return localStorage.getItem(JIRA_TITLES_KEY) === '1';
+        } catch {
+            return false;
+        }
     });
-    return { chips, active, visible, toggle, clear };
+    useEffect(() => {
+        try {
+            localStorage.setItem(JIRA_TITLES_KEY, enabled ? '1' : '0');
+        } catch {
+            /* Privatmodus / Quota */
+        }
+    }, [enabled]);
+    const available = useMemo(() => pullRequests.some((pr) => jiraTitleOf(pr, summaries)), [pullRequests, summaries]);
+    const titled = useMemo(() => pullRequests.map((pr) => ({
+        ...pr,
+        displayTitle: (enabled && jiraTitleOf(pr, summaries)) || pr.title,
+    })), [pullRequests, summaries, enabled]);
+    return { available, enabled, toggle: () => setEnabled((on) => !on), pullRequests: titled };
+}
+
+// Filter-Chips je Facette (Epic und Assignee vom Userscript planstack-jira-status).
+// Innerhalb einer Facette ODER, zwischen Facetten UND. Die Anzahl zählt unter
+// den übrigen Filtern; gewählte Werte, die in der Liste fehlen, filtern nicht.
+const FACETS = ['epic', 'author', 'assignee'];
+const FACETS_WITH_NONE = ['epic', 'assignee'];
+
+const uniqueByKey = (values) => [...new Map(values.map((v) => [v.key, v])).values()];
+const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+
+function useFacetFilters(pullRequests) {
+    const jiraEpics = useJiraEpics();
+    const jiraAssignees = useJiraAssignees();
+    const selection = {
+        epic: useStoredSet('pull-requests:epics'),
+        author: useStoredSet('pull-requests:authors'),
+        assignee: useStoredSet('pull-requests:assignees'),
+    };
+    const values = useMemo(() => {
+        const of = (fn) => new Map(pullRequests.map((pr) => [pr.id, uniqueByKey(fn(pr))]));
+        return {
+            epic: of((pr) => jiraKeysOf(pr).map((key) => jiraEpics[key]).filter(Boolean)),
+            author: of((pr) => (pr.author ? [{ key: pr.author, name: pr.author }] : [])),
+            assignee: of((pr) => jiraKeysOf(pr).map((key) => jiraAssignees[key]).filter(Boolean).map((name) => ({ key: name, name }))),
+        };
+    }, [pullRequests, jiraEpics, jiraAssignees]);
+
+    const all = Object.fromEntries(FACETS.map((facet) => {
+        const found = uniqueByKey([...values[facet].values()].flat()).sort(byName);
+        const none = FACETS_WITH_NONE.includes(facet) && [...values[facet].values()].some((v) => v.length === 0);
+        return [facet, found.length === 0 ? [] : none ? [...found, { key: NO_VALUE, name: null }] : found];
+    }));
+    const active = Object.fromEntries(FACETS.map((facet) => {
+        const keys = new Set(all[facet].map((chip) => chip.key));
+        return [facet, new Set([...selection[facet][0]].filter((key) => keys.has(key)))];
+    }));
+    const matches = (facet, pr) => {
+        if (active[facet].size === 0) return true;
+        const own = values[facet].get(pr.id);
+        return own.length === 0 ? active[facet].has(NO_VALUE) : own.some((v) => active[facet].has(v.key));
+    };
+    const facets = FACETS.map((facet) => {
+        const base = pullRequests.filter((pr) => FACETS.every((other) => other === facet || matches(other, pr)));
+        const count = (key) => base.filter((pr) => {
+            const own = values[facet].get(pr.id);
+            return key === NO_VALUE ? own.length === 0 : own.some((v) => v.key === key);
+        }).length;
+        return {
+            id: facet,
+            chips: all[facet].map((chip) => ({ ...chip, count: count(chip.key) })),
+            active: active[facet],
+            toggle: selection[facet][1],
+            clear: selection[facet][2],
+        };
+    }).filter((facet) => facet.chips.length > 1 || facet.active.size > 0);
+    const visible = pullRequests.filter((pr) => FACETS.every((facet) => matches(facet, pr)));
+    const anyActive = FACETS.some((facet) => active[facet].size > 0);
+    const clearAll = () => FACETS.forEach((facet) => selection[facet][2]());
+    return { facets, visible, anyActive, clearAll };
 }
 
 // Merge-Queue geht vor, dann ein laufendes Review oder ein laufender Fix,
@@ -169,8 +231,9 @@ export default function PullRequestsIndex({ filters, filterUrls, hiddenCount, gr
     const [syncing, setSyncing] = useState(false);
     const [grouped, setGrouped] = useState(initialGrouped);
     const [collapsed, toggleCollapsed] = useStoredSet('pull-requests:collapsed');
-    const epicFilter = useEpicFilter(pullRequests);
-    const shown = epicFilter.visible;
+    const jiraTitles = useJiraTitles(pullRequests);
+    const facetFilters = useFacetFilters(jiraTitles.pullRequests);
+    const shown = facetFilters.visible;
     const collapsible = sort.key === 'title';
     const toggleGrouped = () => {
         setGrouped(!grouped);
@@ -209,23 +272,40 @@ export default function PullRequestsIndex({ filters, filterUrls, hiddenCount, gr
                             <p className="text-sm text-gray-500 dark:text-gray-400">{strings.subtitle}</p>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
-                            <Pills current={filters.role} urls={filterUrls.role} label={(r) => (r === filters.role ? <>{strings[`role_${r}`]} <span className="opacity-75">({pullRequests.length})</span></> : strings[`role_${r}`])} />
-                            <Pills current={filters.state} urls={filterUrls.state} label={(s) => strings[`state_${s}`]} />
+                            <Pills current={filters.role} urls={filterUrls.role} label={(r) => strings[`role_${r}`]} count={pullRequests.length} />
+                            <Pills current={filters.state} urls={filterUrls.state} label={(s) => <StateIcon state={s} />} hint={(s) => strings[`state_${s}`]} />
                             {(hiddenCount > 0 || filters.hidden) && (
                                 <Link
                                     href={filterUrls.hidden}
                                     preserveScroll
                                     aria-pressed={filters.hidden}
-                                    title={strings.hidden_filter_hint}
-                                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium border shadow-sm ${filters.hidden
+                                    title={`${strings.hidden_filter}: ${strings.hidden_filter_hint}`}
+                                    aria-label={strings.hidden_filter}
+                                    className={`inline-flex items-center gap-1.5 rounded-md py-1.5 pl-2.5 pr-1.5 text-xs font-medium border shadow-sm ${filters.hidden
                                         ? 'bg-indigo-600 border-indigo-600 text-white hover:bg-indigo-700'
                                         : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700'}`}
                                 >
                                     <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                                         <path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19M14.12 14.12a3 3 0 11-4.24-4.24M1 1l22 22" />
                                     </svg>
-                                    {strings.hidden_filter} <span className="opacity-75">({hiddenCount})</span>
+                                    <CountBadge count={hiddenCount} />
                                 </Link>
+                            )}
+                            {jiraTitles.available && (
+                                <button
+                                    type="button"
+                                    onClick={jiraTitles.toggle}
+                                    aria-pressed={jiraTitles.enabled}
+                                    title={strings.jira_titles_hint}
+                                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium border shadow-sm ${jiraTitles.enabled
+                                        ? 'bg-indigo-600 border-indigo-600 text-white hover:bg-indigo-700'
+                                        : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700'}`}
+                                >
+                                    <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                        <path d="M17 3l4 4-4 4M21 7H9M7 21l-4-4 4-4M3 17h12" />
+                                    </svg>
+                                    {strings.jira_titles}
+                                </button>
                             )}
                             <button
                                 type="button"
@@ -280,8 +360,11 @@ export default function PullRequestsIndex({ filters, filterUrls, hiddenCount, gr
                         </div>
                     ) : (
                         <>
-                        {epicFilter.chips.length > 0 && <EpicChips filter={epicFilter} strings={strings} />}
+                        {facetFilters.facets.length > 0 && <FacetFilters facets={facetFilters.facets} strings={strings} />}
                         <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-x-auto">
+                            {facetFilters.facets.length > 0 && (
+                                <FilterResult shown={shown.length} total={pullRequests.length} filter={facetFilters} strings={strings} />
+                            )}
                             <table className="min-w-full text-sm">
                                 <thead className="bg-gray-50 dark:bg-gray-900/40 text-left text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
                                     <tr>
@@ -329,39 +412,100 @@ export default function PullRequestsIndex({ filters, filterUrls, hiddenCount, gr
     );
 }
 
-function EpicChips({ filter, strings }) {
+// Eigene Card über der Tabelle, je Facette eine Zeile.
+function FacetFilters({ facets, strings }) {
     return (
-        <div className="mb-3 flex flex-wrap items-center gap-1.5" role="group" aria-label={strings.epic_filter}>
-            <span className="mr-1 text-xs font-medium text-gray-500 dark:text-gray-400">{strings.epic_filter}</span>
-            {filter.chips.map((chip) => {
-                const on = filter.active.has(chip.key);
-                const none = chip.key === NO_EPIC;
-                return (
-                    <button
-                        key={chip.key}
-                        type="button"
-                        onClick={() => filter.toggle(chip.key)}
-                        aria-pressed={on}
-                        title={none ? strings.epic_none_hint : `${chip.key} · ${chip.name}`}
-                        className={`inline-flex max-w-xs items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium ${none ? 'italic' : ''} ${on
-                            ? 'bg-indigo-600 border-indigo-600 text-white hover:bg-indigo-700'
-                            : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700'}`}
-                    >
-                        <span className="truncate">{none ? strings.epic_none : chip.name}</span>
-                        <span className="shrink-0 opacity-75">({chip.count})</span>
-                    </button>
-                );
-            })}
-            {filter.active.size > 0 && (
-                <button type="button" onClick={filter.clear} className="ml-1 text-xs text-indigo-600 dark:text-indigo-400 hover:underline">
-                    {strings.epic_filter_clear}
-                </button>
-            )}
+        <section aria-label={strings.filters} className="mb-3 divide-y divide-gray-200 rounded-lg bg-white shadow dark:divide-gray-700 dark:bg-gray-800">
+            {facets.map((facet) => <FacetChips key={facet.id} facet={facet} strings={strings} />)}
+        </section>
+    );
+}
+
+function FacetChips({ facet, strings }) {
+    const labelId = `facet-label-${facet.id}`;
+    return (
+        <div className="flex items-start gap-3 px-3 py-2">
+            <span id={labelId} className="w-[76px] shrink-0 text-[11px] font-semibold uppercase leading-7 tracking-wider text-gray-500 dark:text-gray-400">
+                {strings[`${facet.id}_filter`]}
+            </span>
+            <div role="group" aria-labelledby={labelId} className="flex min-w-0 flex-1 flex-wrap gap-1">
+                {facet.chips.map((chip) => {
+                    const on = facet.active.has(chip.key);
+                    const none = chip.key === NO_VALUE;
+                    return (
+                        <button
+                            key={chip.key}
+                            type="button"
+                            onClick={() => facet.toggle(chip.key)}
+                            aria-pressed={on}
+                            title={none ? strings[`${facet.id}_none_hint`] : facet.id === 'epic' ? `${chip.key} · ${chip.name}` : chip.name}
+                            className={[
+                                'inline-flex max-w-[260px] items-center gap-1.5 rounded-md py-[5px] pl-2 pr-1.5 text-xs font-medium leading-[18px] transition',
+                                'focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-gray-800',
+                                on
+                                    ? 'bg-indigo-600 text-white hover:bg-indigo-500'
+                                    : 'bg-gray-100 text-gray-800 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600',
+                                chip.count === 0 && !on ? 'opacity-[.45]' : '',
+                            ].join(' ')}
+                        >
+                            <span className="truncate">{none ? strings[`${facet.id}_none`] : chip.name}</span>
+                            <span className="shrink-0 rounded-sm bg-gray-200 px-1.5 text-[10px] font-semibold leading-4 tabular-nums text-gray-700 dark:bg-gray-600 dark:text-gray-200">{chip.count}</span>
+                        </button>
+                    );
+                })}
+            </div>
+            <button
+                type="button"
+                onClick={facet.clear}
+                className={`shrink-0 text-xs leading-7 text-indigo-600 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:text-indigo-300 ${facet.active.size > 0 ? '' : 'invisible'}`}
+            >
+                {strings.filter_reset}
+            </button>
         </div>
     );
 }
 
-function Pills({ current, urls, label }) {
+// Trefferzeile oben in der Tabellen-Card.
+function FilterResult({ shown, total, filter, strings }) {
+    return (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 px-3 py-2.5 text-xs dark:border-gray-700">
+            <span className="text-gray-600 dark:text-gray-300">
+                <strong className="font-semibold text-gray-900 dark:text-gray-100">{shown}</strong> {strings.filter_result_of.replace(':total', total)}
+            </span>
+            <button
+                type="button"
+                onClick={filter.clearAll}
+                className={`text-indigo-600 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:text-indigo-300 ${filter.anyActive ? '' : 'invisible'}`}
+            >
+                {strings.filter_reset_all}
+            </button>
+        </div>
+    );
+}
+
+// Feather-Icons (MIT) für die Status-Filter.
+const STATE_ICONS = {
+    open: <><circle cx="18" cy="18" r="3" /><circle cx="6" cy="6" r="3" /><path d="M13 6h3a2 2 0 0 1 2 2v7M6 9v12" /></>,
+    merged: <><circle cx="18" cy="18" r="3" /><circle cx="6" cy="6" r="3" /><path d="M6 21V9a9 9 0 0 0 9 9" /></>,
+    closed: <><circle cx="18" cy="18" r="3" /><circle cx="6" cy="6" r="3" /><path d="M6 9v12M15 4l6 6M21 4l-6 6" /></>,
+    all: <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />,
+};
+
+function StateIcon({ state }) {
+    return (
+        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            {STATE_ICONS[state]}
+        </svg>
+    );
+}
+
+// Anzahl im Knopf; rechts so viel Abstand wie oben und unten.
+function CountBadge({ count }) {
+    return <span className="rounded-md bg-gray-200 px-1.5 text-[10px] font-semibold leading-4 text-gray-700 dark:bg-gray-600 dark:text-gray-200">{count}</span>;
+}
+
+// `count` steht als Badge im aktiven Reiter, `hint` macht Icon-Reiter mit Tooltip.
+function Pills({ current, urls, label, hint, count = null }) {
     return (
         <div className="inline-flex rounded-md shadow-sm" role="group">
             {Object.entries(urls).map(([key, url], i, all) => (
@@ -369,8 +513,13 @@ function Pills({ current, urls, label }) {
                     key={key}
                     href={url}
                     preserveScroll
+                    title={hint?.(key)}
+                    aria-label={hint?.(key)}
                     className={[
-                        'px-3 py-1.5 text-xs font-medium border border-gray-200 dark:border-gray-600',
+                        hint ? 'inline-flex items-center px-2.5 py-1.5'
+                            : count !== null && key === current ? 'inline-flex items-center gap-1.5 py-1.5 pl-3 pr-1.5 text-xs font-medium'
+                                : 'px-3 py-1.5 text-xs font-medium',
+                        'border border-gray-200 dark:border-gray-600',
                         i === 0 ? 'rounded-l-md' : '-ml-px',
                         i === all.length - 1 ? 'rounded-r-md' : '',
                         key === current
@@ -379,6 +528,7 @@ function Pills({ current, urls, label }) {
                     ].join(' ')}
                 >
                     {label(key)}
+                    {count !== null && key === current && <CountBadge count={count} />}
                 </Link>
             ))}
         </div>
@@ -446,7 +596,7 @@ function Row({ pr, level, stack, canShare, strings }) {
                         <div className="flex items-center gap-2 min-w-0">
                             <span title={pr.title} className="truncate font-medium text-gray-900 dark:text-gray-100">
                                 <JiraTitle
-                                    title={pr.title}
+                                    title={pr.displayTitle}
                                     task={pr.task}
                                     renderText={(text) => <Link href={pr.showUrl} className="hover:text-indigo-600 dark:hover:text-indigo-400">{text}</Link>}
                                 />
