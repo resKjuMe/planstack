@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { router } from '@inertiajs/react';
 import { onEntityChanged, onReconnected } from '../../data/liveRefresh.js';
 
@@ -177,6 +177,37 @@ export function ReviewStartLink({ pr, strings }) {
 // Die Statusfarbe (data-jira-tone) setzt das Userscript planstack-jira-status.
 export const JIRA_URL = 'https://clickbits.atlassian.net/browse/';
 const JIRA_KEY = /\b((?:MN|AR|CON|EI)-\d+)\b/;
+
+/** Jira-Keys eines PR: aus dem Titel und vom verknüpften Planstack-Task. */
+export function jiraKeysOf(pr) {
+    const keys = (pr.title ?? '').match(new RegExp(JIRA_KEY.source, 'g')) ?? [];
+    if (pr.task?.jiraKey) keys.push(pr.task.jiraKey);
+    return [...new Set(keys)];
+}
+
+/**
+ * Epic je Jira-Key ({key, name} oder null), geliefert vom Userscript
+ * planstack-jira-status. Ohne Userscript bleibt die Map leer.
+ */
+export function useJiraEpics() {
+    const [epics, setEpics] = useState({});
+    const last = useRef('');
+    useEffect(() => {
+        const onEpics = (event) => {
+            if (typeof event.detail !== 'string' || event.detail === last.current) return;
+            try {
+                setEpics(JSON.parse(event.detail));
+                last.current = event.detail;
+            } catch {
+                /* fremdes Event */
+            }
+        };
+        document.addEventListener('planstack:jira-epics', onEpics);
+        document.dispatchEvent(new CustomEvent('planstack:jira-epics-request'));
+        return () => document.removeEventListener('planstack:jira-epics', onEpics);
+    }, []);
+    return epics;
+}
 
 // Planstack-Task aus dem Titelanfang „<PROJEKT>-<TASK>: …“ (vom Server aufgelöst).
 function TaskPill({ task }) {

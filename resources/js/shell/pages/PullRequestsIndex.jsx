@@ -5,7 +5,7 @@ import { useNow } from '../../board/useNow.js';
 import Flash from '../components/Flash.jsx';
 import StatusToast from '../components/StatusToast.jsx';
 import PageBands from '../components/PageBands.jsx';
-import { ApprovalChips, ColumnIcon, StackedIcon, DecisionIcon, FindingCounts, JiraTitle, PoBadge, FixingDot, RunningDot, ScoreBar, StateBadge, formatDate, formatRelative, ReviewStartLink, resolveCommandHref, usePullRequestLiveReload } from '../components/PullRequestParts.jsx';
+import { ApprovalChips, ColumnIcon, StackedIcon, DecisionIcon, FindingCounts, JiraTitle, jiraKeysOf, PoBadge, FixingDot, RunningDot, ScoreBar, StateBadge, formatDate, formatRelative, ReviewStartLink, resolveCommandHref, useJiraEpics, usePullRequestLiveReload } from '../components/PullRequestParts.jsx';
 
 // Eigene Pull Requests aus ps-review. Filter (Status, Rolle) laufen über den
 // Server, Aufteilung und Sortierung clientseitig. Gruppen: laufende Reviews und Fixe, was
@@ -92,30 +92,63 @@ function withoutCollapsed(rows, collapsed) {
     return visible;
 }
 
-const COLLAPSED_KEY = 'pull-requests:collapsed';
-
-// Eingeklappte Parents je Browser merken.
-function useCollapsed() {
-    const [collapsed, setCollapsed] = useState(() => {
+// Menge je Browser merken: eingeklappte Parents, gewählte Epics.
+function useStoredSet(storageKey) {
+    const [items, setItems] = useState(() => {
         try {
-            return new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]'));
+            return new Set(JSON.parse(localStorage.getItem(storageKey) ?? '[]'));
         } catch {
             return new Set();
         }
     });
     useEffect(() => {
         try {
-            localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed]));
+            localStorage.setItem(storageKey, JSON.stringify([...items]));
         } catch {
             /* Privatmodus / Quota */
         }
-    }, [collapsed]);
-    const toggle = (id) => setCollapsed((current) => {
+    }, [items, storageKey]);
+    const toggle = (id) => setItems((current) => {
         const next = new Set(current);
         if (!next.delete(id)) next.add(id);
         return next;
     });
-    return [collapsed, toggle];
+    return [items, toggle, () => setItems(new Set())];
+}
+
+const NO_EPIC = '__none';
+
+// Epic-Chips der aktuellen Liste (Epics vom Userscript planstack-jira-status).
+// Mehrere gewählte Epics verknüpft ODER; gewählte, die in der Liste nicht
+// vorkommen, filtern nicht.
+function useEpicFilter(pullRequests) {
+    const jiraEpics = useJiraEpics();
+    const [selected, toggle, clear] = useStoredSet('pull-requests:epics');
+    const prEpics = useMemo(() => new Map(pullRequests.map((pr) => {
+        const epics = jiraKeysOf(pr).map((key) => jiraEpics[key]).filter(Boolean);
+        return [pr.id, [...new Map(epics.map((epic) => [epic.key, epic])).values()]];
+    })), [pullRequests, jiraEpics]);
+    const chips = useMemo(() => {
+        const byKey = new Map();
+        let none = 0;
+        prEpics.forEach((epics) => {
+            if (epics.length === 0) none++;
+            epics.forEach((epic) => {
+                const chip = byKey.get(epic.key) ?? { key: epic.key, name: epic.name, count: 0 };
+                chip.count++;
+                byKey.set(epic.key, chip);
+            });
+        });
+        if (byKey.size === 0) return [];
+        const sorted = [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+        return none > 0 ? [...sorted, { key: NO_EPIC, name: null, count: none }] : sorted;
+    }, [prEpics]);
+    const active = new Set(chips.filter((chip) => selected.has(chip.key)).map((chip) => chip.key));
+    const visible = active.size === 0 ? pullRequests : pullRequests.filter((pr) => {
+        const epics = prEpics.get(pr.id);
+        return epics.length === 0 ? active.has(NO_EPIC) : epics.some((epic) => active.has(epic.key));
+    });
+    return { chips, active, visible, toggle, clear };
 }
 
 // Merge-Queue geht vor, dann ein laufendes Review oder ein laufender Fix,
@@ -135,7 +168,9 @@ export default function PullRequestsIndex({ filters, filterUrls, hiddenCount, gr
     const [sort, setSort] = useState({ key: 'title', dir: 'asc' });
     const [syncing, setSyncing] = useState(false);
     const [grouped, setGrouped] = useState(initialGrouped);
-    const [collapsed, toggleCollapsed] = useCollapsed();
+    const [collapsed, toggleCollapsed] = useStoredSet('pull-requests:collapsed');
+    const epicFilter = useEpicFilter(pullRequests);
+    const shown = epicFilter.visible;
     const collapsible = sort.key === 'title';
     const toggleGrouped = () => {
         setGrouped(!grouped);
@@ -150,10 +185,10 @@ export default function PullRequestsIndex({ filters, filterUrls, hiddenCount, gr
     const sections = useMemo(() => (grouped
         ? ['running', 'fixing', 'needs_review', 'approve_pending', 'reviewed', 'approved', 'merge_queue'].map((key) => ({
             key,
-            rows: arrange(pullRequests.filter((pr) => section(pr) === key), sort),
+            rows: arrange(shown.filter((pr) => section(pr) === key), sort),
         })).filter((section) => section.rows.length > 0)
-        : [{ key: 'all', rows: arrange(pullRequests, sort) }]
-    ), [pullRequests, sort, grouped]);
+        : [{ key: 'all', rows: arrange(shown, sort) }]
+    ), [shown, sort, grouped]);
     const hasStacks = collapsible && sections.some((section) => section.rows.some((row) => row.descendants > 0));
 
     const toggleSort = (key) => setSort((current) => (
@@ -244,6 +279,8 @@ export default function PullRequestsIndex({ filters, filterUrls, hiddenCount, gr
                             {strings.empty}
                         </div>
                     ) : (
+                        <>
+                        {epicFilter.chips.length > 0 && <EpicChips filter={epicFilter} strings={strings} />}
                         <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-x-auto">
                             <table className="min-w-full text-sm">
                                 <thead className="bg-gray-50 dark:bg-gray-900/40 text-left text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
@@ -284,10 +321,43 @@ export default function PullRequestsIndex({ filters, filterUrls, hiddenCount, gr
                                 ))}
                             </table>
                         </div>
+                        </>
                     )}
                 </div>
             </div>
         </>
+    );
+}
+
+function EpicChips({ filter, strings }) {
+    return (
+        <div className="mb-3 flex flex-wrap items-center gap-1.5" role="group" aria-label={strings.epic_filter}>
+            <span className="mr-1 text-xs font-medium text-gray-500 dark:text-gray-400">{strings.epic_filter}</span>
+            {filter.chips.map((chip) => {
+                const on = filter.active.has(chip.key);
+                const none = chip.key === NO_EPIC;
+                return (
+                    <button
+                        key={chip.key}
+                        type="button"
+                        onClick={() => filter.toggle(chip.key)}
+                        aria-pressed={on}
+                        title={none ? strings.epic_none_hint : `${chip.key} · ${chip.name}`}
+                        className={`inline-flex max-w-xs items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium ${none ? 'italic' : ''} ${on
+                            ? 'bg-indigo-600 border-indigo-600 text-white hover:bg-indigo-700'
+                            : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700'}`}
+                    >
+                        <span className="truncate">{none ? strings.epic_none : chip.name}</span>
+                        <span className="shrink-0 opacity-75">({chip.count})</span>
+                    </button>
+                );
+            })}
+            {filter.active.size > 0 && (
+                <button type="button" onClick={filter.clear} className="ml-1 text-xs text-indigo-600 dark:text-indigo-400 hover:underline">
+                    {strings.epic_filter_clear}
+                </button>
+            )}
+        </div>
     );
 }
 
