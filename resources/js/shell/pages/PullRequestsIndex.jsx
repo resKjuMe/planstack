@@ -162,7 +162,7 @@ const FACETS_WITH_NONE = ['epic', 'assignee'];
 const uniqueByKey = (values) => [...new Map(values.map((v) => [v.key, v])).values()];
 const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
 
-function useFacetFilters(pullRequests) {
+function useFacetFilters(pullRequests, universe = pullRequests) {
     const jiraEpics = useJiraEpics();
     const jiraAssignees = useJiraAssignees();
     const selection = {
@@ -171,13 +171,13 @@ function useFacetFilters(pullRequests) {
         assignee: useStoredSet('pull-requests:assignees'),
     };
     const values = useMemo(() => {
-        const of = (fn) => new Map(pullRequests.map((pr) => [pr.id, uniqueByKey(fn(pr))]));
+        const of = (fn) => new Map(universe.map((pr) => [pr.id, uniqueByKey(fn(pr))]));
         return {
             epic: of((pr) => jiraKeysOf(pr).map((key) => jiraEpics[key]).filter(Boolean)),
             author: of((pr) => (pr.author ? [{ key: pr.author, name: pr.author }] : [])),
             assignee: of((pr) => jiraKeysOf(pr).map((key) => jiraAssignees[key]).filter(Boolean).map((name) => ({ key: name, name }))),
         };
-    }, [pullRequests, jiraEpics, jiraAssignees]);
+    }, [universe, jiraEpics, jiraAssignees]);
 
     const all = Object.fromEntries(FACETS.map((facet) => {
         const found = uniqueByKey([...values[facet].values()].flat()).sort(byName);
@@ -213,6 +213,57 @@ function useFacetFilters(pullRequests) {
     return { facets, visible, anyActive, clearAll };
 }
 
+// Fokus für heute: markierte PR-IDs je Browser, am nächsten Tag leer.
+const FOCUS_KEY = 'pull-requests:focus';
+const FOCUS_ONLY_KEY = 'pull-requests:focus-only';
+const today = () => new Date().toLocaleDateString('sv-SE');
+
+function readFocus() {
+    try {
+        const stored = JSON.parse(localStorage.getItem(FOCUS_KEY) ?? 'null');
+        return stored?.date === today() ? new Set(stored.ids) : new Set();
+    } catch {
+        return new Set();
+    }
+}
+
+function useFocus(pullRequests) {
+    const [ids, setIds] = useState(readFocus);
+    const [only, setOnly] = useState(() => {
+        try {
+            return localStorage.getItem(FOCUS_ONLY_KEY) === '1';
+        } catch {
+            return false;
+        }
+    });
+    useEffect(() => {
+        try {
+            localStorage.setItem(FOCUS_KEY, JSON.stringify({ date: today(), ids: [...ids] }));
+            localStorage.setItem(FOCUS_ONLY_KEY, only ? '1' : '0');
+        } catch {
+            /* Privatmodus / Quota */
+        }
+    }, [ids, only]);
+    const toggle = (id) => setIds((current) => {
+        const next = new Set(current);
+        if (!next.delete(id)) next.add(id);
+        return next;
+    });
+    const inList = pullRequests.filter((pr) => ids.has(pr.id));
+    return {
+        ids,
+        only,
+        count: inList.length,
+        scope: only ? inList : pullRequests,
+        toggle,
+        toggleOnly: () => setOnly((on) => !on),
+        clear: () => {
+            setIds(new Set());
+            setOnly(false);
+        },
+    };
+}
+
 // Merge-Queue geht vor, dann ein laufendes Review oder ein laufender Fix,
 // danach ausreichend approvt: dann braucht es kein weiteres Review.
 const section = (pr) => {
@@ -232,7 +283,8 @@ export default function PullRequestsIndex({ filters, filterUrls, hiddenCount, gr
     const [grouped, setGrouped] = useState(initialGrouped);
     const [collapsed, toggleCollapsed] = useStoredSet('pull-requests:collapsed');
     const jiraTitles = useJiraTitles(pullRequests);
-    const facetFilters = useFacetFilters(jiraTitles.pullRequests);
+    const focus = useFocus(jiraTitles.pullRequests);
+    const facetFilters = useFacetFilters(focus.scope, jiraTitles.pullRequests);
     const shown = facetFilters.visible;
     const collapsible = sort.key === 'title';
     const toggleGrouped = () => {
@@ -274,6 +326,19 @@ export default function PullRequestsIndex({ filters, filterUrls, hiddenCount, gr
                         <div className="flex flex-wrap items-center gap-2">
                             <Pills current={filters.role} urls={filterUrls.role} label={(r) => strings[`role_${r}`]} count={pullRequests.length} />
                             <Pills current={filters.state} urls={filterUrls.state} label={(s) => <StateIcon state={s} />} hint={(s) => strings[`state_${s}`]} />
+                            <button
+                                type="button"
+                                onClick={focus.toggleOnly}
+                                aria-pressed={focus.only}
+                                title={strings.focus_today_hint}
+                                className={`inline-flex items-center gap-1.5 rounded-md py-1.5 pl-3 pr-1.5 text-xs font-medium border shadow-sm ${focus.only
+                                    ? 'bg-indigo-600 border-indigo-600 text-white hover:bg-indigo-700'
+                                    : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700'}`}
+                            >
+                                <FocusIcon filled className="h-3.5 w-3.5" />
+                                {strings.focus_today}
+                                <CountBadge count={focus.count} />
+                            </button>
                             {(hiddenCount > 0 || filters.hidden) && (
                                 <Link
                                     href={filterUrls.hidden}
@@ -362,8 +427,8 @@ export default function PullRequestsIndex({ filters, filterUrls, hiddenCount, gr
                         <>
                         {facetFilters.facets.length > 0 && <FacetFilters facets={facetFilters.facets} strings={strings} />}
                         <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-x-auto">
-                            {facetFilters.facets.length > 0 && (
-                                <FilterResult shown={shown.length} total={pullRequests.length} filter={facetFilters} strings={strings} />
+                            {(facetFilters.facets.length > 0 || focus.only) && (
+                                <FilterResult shown={shown.length} total={focus.scope.length} filter={facetFilters} focus={focus} strings={strings} />
                             )}
                             <table className="min-w-full text-sm">
                                 <thead className="bg-gray-50 dark:bg-gray-900/40 text-left text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
@@ -397,12 +462,18 @@ export default function PullRequestsIndex({ filters, filterUrls, hiddenCount, gr
                                                 level={level}
                                                 stack={hasStacks ? { descendants, collapsed: collapsed.has(pr.id), toggle: () => toggleCollapsed(pr.id) } : null}
                                                 canShare={filters.role === 'authored'}
+                                                focus={{ on: focus.ids.has(pr.id), toggle: () => focus.toggle(pr.id) }}
                                                 strings={strings}
                                             />
                                         ))}
                                     </tbody>
                                 ))}
                             </table>
+                            {shown.length === 0 && (
+                                <p className="px-3 py-8 text-center text-sm text-gray-500 dark:text-gray-400">
+                                    {!focus.only ? strings.filter_empty : focus.count === 0 ? strings.focus_empty : strings.focus_empty_filtered}
+                                </p>
+                            )}
                         </div>
                         </>
                     )}
@@ -466,20 +537,32 @@ function FacetChips({ facet, strings }) {
 }
 
 // Trefferzeile oben in der Tabellen-Card.
-function FilterResult({ shown, total, filter, strings }) {
+function FilterResult({ shown, total, filter, focus, strings }) {
+    const link = 'text-indigo-600 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:text-indigo-300';
     return (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 px-3 py-2.5 text-xs dark:border-gray-700">
             <span className="text-gray-600 dark:text-gray-300">
-                <strong className="font-semibold text-gray-900 dark:text-gray-100">{shown}</strong> {strings.filter_result_of.replace(':total', total)}
+                <strong className="font-semibold text-gray-900 dark:text-gray-100">{shown}</strong> {(focus.only ? strings.focus_result_of : strings.filter_result_of).replace(':total', total)}
             </span>
-            <button
-                type="button"
-                onClick={filter.clearAll}
-                className={`text-indigo-600 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:text-indigo-300 ${filter.anyActive ? '' : 'invisible'}`}
-            >
-                {strings.filter_reset_all}
-            </button>
+            <div className="flex flex-wrap gap-4">
+                {focus.only && focus.count > 0 && (
+                    <button type="button" onClick={focus.clear} className={link}>{strings.focus_clear}</button>
+                )}
+                <button type="button" onClick={filter.clearAll} className={`${link} ${filter.anyActive ? '' : 'invisible'}`}>
+                    {strings.filter_reset_all}
+                </button>
+            </div>
         </div>
+    );
+}
+
+// Zielscheibe; gefüllt = im Fokus.
+function FocusIcon({ filled, className }) {
+    return (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className={className} aria-hidden="true">
+            <circle cx="8" cy="8" r="6.25" />
+            <circle cx="8" cy="8" r="2.5" fill={filled ? 'currentColor' : 'none'} />
+        </svg>
     );
 }
 
@@ -570,7 +653,7 @@ function ConflictIcon({ strings }) {
 }
 
 // Eine Zeile je PR; Nebeninfos (Repo, Dateien, Begründungen) stehen im Tooltip.
-function Row({ pr, level, stack, canShare, strings }) {
+function Row({ pr, level, stack, canShare, focus, strings }) {
     const review = pr.review;
     const now = useNow();
     const cell = 'px-2 py-1.5 whitespace-nowrap';
@@ -585,7 +668,7 @@ function Row({ pr, level, stack, canShare, strings }) {
                 <div className="flex items-start gap-2 min-w-0">
                     <div className="flex h-5 shrink-0 items-center gap-2">
                         {stack && <StackToggle stack={stack} strings={strings} />}
-                        <CheckToggle pr={pr} strings={strings} />
+                        <FocusToggle focus={focus} strings={strings} />
                         {canShare && <ShareToggle pr={pr} strings={strings} />}
                         <a href={pr.githubUrl} target="_blank" rel="noreferrer" className="shrink-0 font-mono text-xs text-gray-500 dark:text-gray-400 hover:underline" title={`${pr.repository}#${pr.number}`}>{pr.number}</a>
                         <StackedIcon pr={pr} strings={strings} />
@@ -682,27 +765,19 @@ function StackToggle({ stack, strings }) {
 }
 
 // Manuell geprüft: grau = offen, grün = auf aktuellem Commit, gelb = seitdem neue Commits.
-const CHECK_TONE = {
-    none: 'text-gray-300 hover:text-gray-500 dark:text-gray-600 dark:hover:text-gray-400',
-    done: 'text-green-600 hover:text-green-700 dark:text-green-400 dark:hover:text-green-300',
-    outdated: 'text-amber-500 hover:text-amber-600 dark:text-amber-400 dark:hover:text-amber-300',
-};
-
-function CheckToggle({ pr, strings }) {
-    const toggle = () => router.post(pr.checkUrl, {}, { preserveScroll: true, preserveState: true });
+function FocusToggle({ focus, strings }) {
     return (
         <button
             type="button"
-            onClick={toggle}
-            title={strings[`check_${pr.check}`]}
-            aria-pressed={pr.check === 'done'}
-            className={`shrink-0 inline-flex h-5 w-5 items-center justify-center rounded ${CHECK_TONE[pr.check]}`}
+            onClick={focus.toggle}
+            title={focus.on ? strings.focus_on : strings.focus_off}
+            aria-label={focus.on ? strings.focus_on : strings.focus_off}
+            aria-pressed={focus.on}
+            className={`shrink-0 inline-flex h-5 w-5 items-center justify-center rounded ${focus.on
+                ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300'
+                : 'text-gray-300 hover:text-gray-500 dark:text-gray-600 dark:hover:text-gray-400'}`}
         >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden="true">
-                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
-                <circle cx="12" cy="12" r="3" />
-                {pr.check !== 'none' && <path d="M15.5 19.5l2 2 4.5-4.5" strokeWidth="2.5" />}
-            </svg>
+            <FocusIcon filled={focus.on} className="h-4 w-4" />
         </button>
     );
 }
