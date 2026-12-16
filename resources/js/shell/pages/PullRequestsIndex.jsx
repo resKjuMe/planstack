@@ -783,8 +783,9 @@ function focusTone(pr) {
     return review.decision === 'APPROVE' ? 'approve' : 'neutral';
 }
 
-// Fremder PR, von mir reviewt, aber die Review-Iteration steht nicht am PR.
-const unposted = (pr) => pr.state === 'OPEN' && !pr.mine.isAuthor && pr.mine.isReviewer
+// Fremder PR, von mir reviewt, aber die Review-Iteration steht nicht am PR;
+// läuft schon ein neues Review, ist die alte Iteration überholt.
+const unposted = (pr) => pr.state === 'OPEN' && !pr.running && !pr.mine.isAuthor && pr.mine.isReviewer
     && pr.review?.status === 'finished' && pr.review.posts.length === 0;
 
 function FocusToggle({ pr, focus, strings }) {
