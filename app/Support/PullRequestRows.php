@@ -62,7 +62,7 @@ class PullRequestRows
             'title' => $pr->title,
             'githubUrl' => $pr->url(),
             'showUrl' => route('pull-requests.show', $pr),
-            'author' => $pr->author?->name ?? $pr->author_login,
+            'author' => $pr->author?->name ?? ($pr->author_login !== null ? GitHubLogin::displayName($pr->author_login) : null),
             'branch' => $pr->branch,
             'targetBranch' => $pr->target_branch,
             'state' => $pr->state->value,
@@ -91,7 +91,7 @@ class PullRequestRows
             'reviewers' => $pr->approvals
                 ->sortBy(fn (PullRequestApproval $a) => [$a->state, $a->submitted_at])
                 ->map(fn (PullRequestApproval $a) => [
-                    'name' => $a->user?->name ?? $a->login,
+                    'name' => $a->user?->name ?? GitHubLogin::displayName($a->login),
                     'state' => $a->state,
                     'submittedAt' => $a->submitted_at?->toIso8601String(),
                     // Approve auf einem älteren Commit als dem aktuellen.

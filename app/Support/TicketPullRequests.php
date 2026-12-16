@@ -114,7 +114,7 @@ class TicketPullRequests
      */
     public static function entry(PullRequest $pr, ?JiraActivity $jira): array
     {
-        $name = $pr->author?->name ?? (string) $pr->author_login;
+        $name = $pr->author?->name ?? GitHubLogin::displayName((string) $pr->author_login);
         $avatar = null;
         if ($jira !== null && $pr->author !== null) {
             try {

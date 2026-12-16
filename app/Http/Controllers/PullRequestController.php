@@ -10,6 +10,7 @@ use App\Models\PullRequestReview;
 use App\Models\ReviewFinding;
 use App\Models\User;
 use App\Support\FindingSuggestions;
+use App\Support\GitHubLogin;
 use App\Support\PsReviewSkill;
 use App\Support\PullRequestCommits;
 use App\Support\PullRequestReviewPost;
@@ -604,7 +605,7 @@ class PullRequestController extends Controller
                     && ($a->submitted_at === null || $r->review_started_at?->gte($a->submitted_at)))))
             ->map(fn (PullRequestApproval $a) => [
                 'login' => $a->login,
-                'name' => $a->user?->name ?? $a->login,
+                'name' => $a->user?->name ?? GitHubLogin::displayName($a->login),
                 'submittedAt' => $a->submitted_at?->toIso8601String(),
             ])->values()->all();
     }
