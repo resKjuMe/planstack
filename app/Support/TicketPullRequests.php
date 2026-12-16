@@ -116,9 +116,9 @@ class TicketPullRequests
     {
         $name = $pr->author?->name ?? GitHubLogin::displayName((string) $pr->author_login);
         $avatar = null;
-        if ($jira !== null && $pr->author !== null) {
+        if ($jira !== null) {
             try {
-                $avatar = $jira->avatar($pr->author);
+                $avatar = $jira->avatarFor($pr->author, $name);
             } catch (JiraRequestFailed|ConnectionException) {
                 $avatar = null;
             }

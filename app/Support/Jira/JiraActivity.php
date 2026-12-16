@@ -89,6 +89,44 @@ class JiraActivity
     }
 
     /**
+     * Jira-Avatar (48px) zu einem Anzeigenamen, für Personen ohne Planstack-Konto;
+     * nur bei genau einem aktiven Account mit diesem Namen. Einen Tag gecacht.
+     */
+    public function avatarByName(string $name): ?string
+    {
+        $cacheKey = 'jira-avatar-name:'.md5($this->baseUrl().'|'.$name);
+        $cached = Cache::get($cacheKey);
+        if ($cached !== null) {
+            return $cached ?: null;
+        }
+
+        $avatar = null;
+        $response = $this->client()->get('/rest/api/3/user/search', ['query' => $name]);
+        if ($response->successful()) {
+            $hits = collect($response->json())->filter(fn ($u) => ($u['active'] ?? false)
+                && ($u['accountType'] ?? 'atlassian') === 'atlassian'
+                && ($u['displayName'] ?? '') === $name);
+            $avatar = $hits->count() === 1 ? ($hits->first()['avatarUrls']['48x48'] ?? null) : null;
+        }
+
+        Cache::put($cacheKey, $avatar ?? '', now()->addDay());
+
+        return $avatar;
+    }
+
+    /**
+     * Avatar eines PR-Autors: über das Planstack-Konto, sonst über den Namen.
+     */
+    public function avatarFor(?User $person, string $name): ?string
+    {
+        if ($person !== null) {
+            return $this->avatar($person);
+        }
+
+        return $name !== '' ? $this->avatarByName($name) : null;
+    }
+
+    /**
      * Titel zu Jira-Keys (je Key eine Stunde gecacht). Unbekannte Keys fehlen im
      * Ergebnis; scheitert die Sammelabfrage an einem ungültigen Key, wird einzeln
      * nachgefragt.

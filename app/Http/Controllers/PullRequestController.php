@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Support\FindingSuggestions;
 use App\Support\GitHubLogin;
 use App\Support\PsReviewSkill;
+use App\Support\PullRequestAvatars;
 use App\Support\PullRequestCommits;
 use App\Support\PullRequestReviewPost;
 use App\Support\PullRequestRows;
@@ -56,6 +57,7 @@ class PullRequestController extends Controller
 
         PullRequestRows::withPoCounts($pullRequests);
         $tasks = PullRequestTaskRefs::forPullRequests($pullRequests, $user);
+        $avatars = PullRequestAvatars::for($user, $pullRequests);
 
         return Inertia::render('PullRequestsIndex', [
             'filters' => ['state' => $state, 'role' => $role, 'hidden' => $hidden],
@@ -68,6 +70,7 @@ class PullRequestController extends Controller
             'pullRequests' => $pullRequests->map(fn (PullRequest $pr) => [
                 ...$this->pullRequestRow($pr),
                 'task' => $tasks[$pr->id] ?? null,
+                'avatar' => $avatars[$pr->id] ?? null,
                 'reviewsCount' => $pr->reviews_count,
                 'approvals' => $this->approvals($pr),
                 'mine' => $this->viewerState($pr, $user),
