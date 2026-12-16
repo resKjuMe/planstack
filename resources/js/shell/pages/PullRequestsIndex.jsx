@@ -624,7 +624,11 @@ function Row({ pr, level, stack, canShare, strings }) {
                     </div>
                 </div>
             </td>
-            <td className={`${narrow} text-gray-700 dark:text-gray-300`} title={pr.author ?? undefined}>{initials(pr.author)}</td>
+            <td className={`${narrow} text-gray-700 dark:text-gray-300`} title={pr.author ?? undefined}>
+                {pr.avatar
+                    ? <img src={pr.avatar} alt={pr.author ?? ''} className="mx-auto h-5 w-5 max-w-none rounded-full object-cover ring-1 ring-gray-200 dark:ring-gray-600" loading="lazy" />
+                    : initials(pr.author)}
+            </td>
             <td className={`${narrow} text-right font-mono text-[11px] leading-tight`} title={`${pr.changedFiles} ${strings.files}`}>
                 <div className="text-green-600 dark:text-green-400">+{pr.additions}</div>
                 <div className="text-red-600 dark:text-red-400">−{pr.deletions}</div>
