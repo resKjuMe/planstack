@@ -213,49 +213,88 @@ function useFacetFilters(pullRequests, universe = pullRequests) {
     return { facets, visible, anyActive, clearAll };
 }
 
-// Fokus für heute: markierte PR-IDs je Browser, am nächsten Tag leer.
+// Fokus: markierte PR-IDs je Browser, bleiben über Tageswechsel erhalten.
+// Neu hinzugekommene offene PRs (reviewt / eigene) werden je Rolle vorgeschlagen.
 const FOCUS_KEY = 'pull-requests:focus';
 const FOCUS_ONLY_KEY = 'pull-requests:focus-only';
-const today = () => new Date().toLocaleDateString('sv-SE');
+const FOCUS_NEW_KEY = 'pull-requests:focus-new';
+const SUGGEST_ROLES = ['reviewed', 'authored'];
 
-function readFocus() {
+function readStored(key, fallback) {
     try {
-        const stored = JSON.parse(localStorage.getItem(FOCUS_KEY) ?? 'null');
-        return stored?.date === today() ? new Set(stored.ids) : new Set();
+        return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback;
     } catch {
-        return new Set();
+        return fallback;
     }
 }
 
-function useFocus(pullRequests) {
-    const [ids, setIds] = useState(readFocus);
-    const [only, setOnly] = useState(() => {
-        try {
-            return localStorage.getItem(FOCUS_ONLY_KEY) === '1';
-        } catch {
-            return false;
-        }
-    });
+function writeStored(key, value) {
+    try {
+        localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+        /* Privatmodus / Quota */
+    }
+}
+
+function useFocus(pullRequests, filters) {
+    const [ids, setIds] = useState(() => new Set(readStored(FOCUS_KEY, {}).ids ?? []));
+    const [only, setOnly] = useState(() => readStored(FOCUS_ONLY_KEY, 0) === 1);
+    const tracked = SUGGEST_ROLES.includes(filters.role) && filters.state === 'open' && !filters.hidden;
+    const newKey = `${FOCUS_NEW_KEY}:${filters.role}`;
+    const [suggested, setSuggested] = useState(() => new Set(tracked ? readStored(newKey, {}).suggested ?? [] : []));
     useEffect(() => {
-        try {
-            localStorage.setItem(FOCUS_KEY, JSON.stringify({ date: today(), ids: [...ids] }));
-            localStorage.setItem(FOCUS_ONLY_KEY, only ? '1' : '0');
-        } catch {
-            /* Privatmodus / Quota */
-        }
+        writeStored(FOCUS_KEY, { ids: [...ids] });
+        writeStored(FOCUS_ONLY_KEY, only ? 1 : 0);
     }, [ids, only]);
-    const toggle = (id) => setIds((current) => {
-        const next = new Set(current);
-        if (!next.delete(id)) next.add(id);
+    // Beim ersten Besuch einer Rolle gilt alles als bekannt, sonst wäre alles neu.
+    useEffect(() => {
+        if (!tracked) {
+            setSuggested(new Set());
+            return;
+        }
+        const current = pullRequests.map((pr) => pr.id);
+        const stored = readStored(newKey, null);
+        const known = new Set(stored?.known ?? current);
+        const next = new Set([
+            ...(stored?.suggested ?? []).filter((id) => current.includes(id)),
+            ...current.filter((id) => !known.has(id)),
+        ].filter((id) => !ids.has(id)));
+        writeStored(newKey, { known: current, suggested: [...next] });
+        setSuggested(next);
+    }, [tracked, newKey, pullRequests.map((pr) => pr.id).join(',')]);
+    const updateSuggested = (change) => setSuggested((current) => {
+        const next = change(new Set(current));
+        if (tracked) writeStored(newKey, { ...readStored(newKey, {}), suggested: [...next] });
         return next;
     });
+    const dismiss = (id) => updateSuggested((next) => {
+        next.delete(id);
+        return next;
+    });
+    const toggle = (id) => {
+        dismiss(id);
+        setIds((current) => {
+            const next = new Set(current);
+            if (!next.delete(id)) next.add(id);
+            return next;
+        });
+    };
     const inList = pullRequests.filter((pr) => ids.has(pr.id));
+    const proposals = pullRequests.filter((pr) => suggested.has(pr.id) && !ids.has(pr.id));
     return {
         ids,
         only,
+        suggested,
         count: inList.length,
-        scope: only ? inList : pullRequests,
+        suggestedCount: proposals.length,
+        scope: only ? pullRequests.filter((pr) => ids.has(pr.id) || suggested.has(pr.id)) : pullRequests,
         toggle,
+        dismiss,
+        acceptAll: () => {
+            setIds((current) => new Set([...current, ...proposals.map((pr) => pr.id)]));
+            updateSuggested(() => new Set());
+        },
+        dismissAll: () => updateSuggested(() => new Set()),
         toggleOnly: () => setOnly((on) => !on),
         clear: () => {
             setIds(new Set());
@@ -283,7 +322,7 @@ export default function PullRequestsIndex({ filters, filterUrls, hiddenCount, gr
     const [grouped, setGrouped] = useState(initialGrouped);
     const [collapsed, toggleCollapsed] = useStoredSet('pull-requests:collapsed');
     const jiraTitles = useJiraTitles(pullRequests);
-    const focus = useFocus(jiraTitles.pullRequests);
+    const focus = useFocus(jiraTitles.pullRequests, filters);
     const facetFilters = useFacetFilters(focus.scope, jiraTitles.pullRequests);
     const shown = facetFilters.visible;
     const collapsible = sort.key === 'title';
@@ -338,6 +377,9 @@ export default function PullRequestsIndex({ filters, filterUrls, hiddenCount, gr
                                 <FocusIcon filled className="h-3.5 w-3.5" />
                                 {strings.focus_today}
                                 <CountBadge count={focus.count} />
+                                {focus.suggestedCount > 0 && (
+                                    <span title={strings.focus_suggested_hint.replace(':count', focus.suggestedCount)} className="rounded-md bg-amber-400 px-1.5 text-[10px] font-semibold leading-4 text-amber-950">+{focus.suggestedCount}</span>
+                                )}
                             </button>
                             {(hiddenCount > 0 || filters.hidden) && (
                                 <Link
@@ -462,7 +504,7 @@ export default function PullRequestsIndex({ filters, filterUrls, hiddenCount, gr
                                                 level={level}
                                                 stack={hasStacks ? { descendants, collapsed: collapsed.has(pr.id), toggle: () => toggleCollapsed(pr.id) } : null}
                                                 canShare={filters.role === 'authored'}
-                                                focus={{ on: focus.ids.has(pr.id), toggle: () => focus.toggle(pr.id) }}
+                                                focus={{ on: focus.ids.has(pr.id), suggested: focus.only && focus.suggested.has(pr.id) && !focus.ids.has(pr.id), toggle: () => focus.toggle(pr.id), dismiss: () => focus.dismiss(pr.id) }}
                                                 strings={strings}
                                             />
                                         ))}
@@ -471,7 +513,7 @@ export default function PullRequestsIndex({ filters, filterUrls, hiddenCount, gr
                             </table>
                             {shown.length === 0 && (
                                 <p className="px-3 py-8 text-center text-sm text-gray-500 dark:text-gray-400">
-                                    {!focus.only ? strings.filter_empty : focus.count === 0 ? strings.focus_empty : strings.focus_empty_filtered}
+                                    {!focus.only ? strings.filter_empty : focus.count + focus.suggestedCount === 0 ? strings.focus_empty : strings.focus_empty_filtered}
                                 </p>
                             )}
                         </div>
@@ -544,13 +586,19 @@ function FilterResult({ shown, total, filter, focus, strings }) {
             <span className="text-gray-600 dark:text-gray-300">
                 <strong className="font-semibold text-gray-900 dark:text-gray-100">{shown}</strong> {(focus.only ? strings.focus_result_of : strings.filter_result_of).replace(':total', total)}
             </span>
-            <div className="flex flex-wrap gap-4">
+            <div className="ml-auto flex flex-wrap gap-4">
+                {focus.only && focus.suggestedCount > 0 && (
+                    <>
+                        <button type="button" onClick={focus.acceptAll} className={link}>{strings.focus_suggested_accept_all.replace(':count', focus.suggestedCount)}</button>
+                        <button type="button" onClick={focus.dismissAll} className={link}>{strings.focus_suggested_dismiss_all}</button>
+                    </>
+                )}
                 {focus.only && focus.count > 0 && (
                     <button type="button" onClick={focus.clear} className={link}>{strings.focus_clear}</button>
                 )}
-                <button type="button" onClick={filter.clearAll} className={`${link} ${filter.anyActive ? '' : 'invisible'}`}>
-                    {strings.filter_reset_all}
-                </button>
+                {filter.anyActive && (
+                    <button type="button" onClick={filter.clearAll} className={link}>{strings.filter_reset_all}</button>
+                )}
             </div>
         </div>
     );
@@ -684,6 +732,7 @@ function Row({ pr, level, stack, canShare, focus, strings }) {
                                     renderText={(text) => <Link href={pr.showUrl} className="hover:text-indigo-600 dark:hover:text-indigo-400">{text}</Link>}
                                 />
                             </span>
+                            {focus.suggested && <SuggestedBadge onDismiss={focus.dismiss} strings={strings} />}
                             <PoBadge count={pr.review?.poDecisions} strings={strings} />
                             {pr.state !== 'OPEN' && <StateBadge state={pr.state} strings={strings} />}
                             {pr.running && <RunningDot running={pr.running} strings={strings} />}
@@ -816,6 +865,16 @@ function FocusToggle({ pr, focus, strings }) {
                 </span>
             )}
         </button>
+    );
+}
+
+// Neu hinzugekommener PR in der Fokusansicht; übernehmen über das Ziel-Symbol.
+function SuggestedBadge({ onDismiss, strings }) {
+    return (
+        <span title={strings.focus_suggested_row_hint} className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-100 pl-1.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-900/50 dark:text-amber-200">
+            {strings.focus_suggested}
+            <button type="button" onClick={onDismiss} title={strings.focus_suggested_dismiss} aria-label={strings.focus_suggested_dismiss} className="rounded px-1 hover:bg-amber-200 dark:hover:bg-amber-800">×</button>
+        </span>
     );
 }
 
